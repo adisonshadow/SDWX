@@ -12,6 +12,10 @@ export default defineConfig({
   },
   server: {
     port: 5181,
+    watch: {
+      // 编辑器/工具的原子写临时目录会触发 EBUSY，忽略掉
+      ignored: ['**/*.tmp', '**/*.tmpdir/**', '**/.*.tmpdir/**', '**/.~*'],
+    },
     proxy: {
       // BFF 代理：/api 全部转发到 web/backend
       '/api': { target: 'http://localhost:5180', changeOrigin: true },

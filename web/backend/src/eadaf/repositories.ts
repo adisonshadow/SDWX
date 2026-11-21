@@ -29,6 +29,7 @@ import type {
 import {
   type Row,
   mapAgv,
+  mapBop,
   mapCall,
   mapInspectionItem,
   mapInspectionRecord,
@@ -36,6 +37,7 @@ import {
   mapPart,
   mapScrap,
   mapSlot,
+  mapStepInstance,
   mapStock,
   mapStockItem,
   mapTool,
@@ -45,6 +47,7 @@ import {
   mapWorkstation,
   mapTx,
   toAgv,
+  toBop,
   toCall,
   toInspectionRecord,
   toOutsource,
@@ -164,8 +167,12 @@ export const workCardPartRepo = {
 
 // ============ 检测项 ============
 export const inspectionItemRepo = {
-  listByWorkStep: (workStepId: string) =>
-    mappedFiltered<InspectionItem>(R.inspectionItem, { processStepId: workStepId }, mapInspectionItem, { limit: 100 }),
+  listByWorkStep: async (workStepId: string) => {
+    // 工位端传的是 IPS StepInstance id；检测项挂在标准工序 ProcessStep 上，需先换算
+    const instance = await findRawId(R.stepInstance, workStepId);
+    const processStepId = instance?.processStepId ? String(instance.processStepId) : workStepId;
+    return mappedFiltered<InspectionItem>(R.inspectionItem, { processStepId }, mapInspectionItem, { limit: 100 });
+  },
   listByPartCode: (partCode: string) =>
     mappedFiltered<InspectionItem>(R.inspectionItem, { partCode }, mapInspectionItem, { limit: 100 }),
   listByWbsNode: (wbsNodeId: string) =>
@@ -194,9 +201,7 @@ export const inspectionItemRepo = {
     };
 
     if (card.wbs_node_id) {
-      const steps = await eadafClient
-        .findFiltered<WorkStep>(R.workStep, { wbs_node_id: card.wbs_node_id }, { limit: 100 })
-        .catch(() => ({ items: [] as WorkStep[] }));
+      const steps = await workStepRepo.listByWbs(card.wbs_node_id).catch(() => ({ items: [] as WorkStep[], total: 0 }));
       for (const step of steps.items) {
         if (!step.id) continue;
         const res = await inspectionItemRepo.listByWorkStep(step.id).catch(() => ({ items: [] as InspectionItem[] }));
@@ -242,8 +247,10 @@ export async function recordsToInspectionResult(
       item_code: item?.item_code ?? r.measure_tool_code ?? '',
       inspection_item_id: r.inspection_item_id,
       measured_value: r.measured_value,
+      text_value: r.text_value,
       result: (r.result ?? 'pending') as InspectionResultItem['result'],
       photo_object_ids: r.photo_object_id ? [r.photo_object_id] : undefined,
+      image_urls: r.image_urls,
       collected_at: r.inspect_time,
       collected_by: r.is_manual ? 'manual' : 'auto',
     };
@@ -287,6 +294,7 @@ export async function saveInspectionResultData(
       measure_tool_code: inspItem?.measure_tool_code,
       result: item.result,
       measured_value: item.measured_value,
+      text_value: item.text_value,
       nominal_value: inspItem?.nominal_value,
       upper_tolerance: inspItem?.upper_tolerance,
       lower_tolerance: inspItem?.lower_tolerance,
@@ -296,6 +304,7 @@ export async function saveInspectionResultData(
       operator_name: operator?.name,
       inspect_time: item.collected_at ?? new Date().toISOString(),
       photo_object_id: item.photo_object_ids?.[0],
+      image_urls: item.image_urls,
     };
 
     const prev = inspectionItemId ? existingByItemId.get(inspectionItemId) : undefined;
@@ -393,6 +402,18 @@ export const inventoryTxRepo = {
 export const notificationRepo = {
   create: (body: Partial<NotificationLog> & { call_type: string; call_time: string; is_responded: boolean }) =>
     eadafClient.create<Row>(R.notificationLog, toCall(body)).then(mapCall),
+  get: async (id: string): Promise<NotificationLog | null> => {
+    for (let skip = 0; skip < 1000; skip += 100) {
+      const res = await eadafClient.find<Row>(R.notificationLog, { limit: 100, skip });
+      const hit = res.items.find((row) => row.id === id);
+      if (hit) return mapCall(hit);
+      if (res.items.length < 100) break;
+    }
+    return null;
+  },
+  update: async (id: string, body: Partial<NotificationLog>): Promise<void> => {
+    await eadafClient.update(R.notificationLog, id, toCall(body));
+  },
   list: (params?: { workstationId?: string; isResponded?: boolean }) => {
     const filter: Row = {};
     if (params?.workstationId) filter.workstationId = params.workstationId;
@@ -495,20 +516,29 @@ export async function withMaterialNames(slots: TraySlot[]): Promise<TraySlot[]> 
   });
 }
 
-// ============ 工步（仍是 fmms 实体，IPS 工序实例还盖不住工位工步）============
+// ============ 工步（IPS StepInstance，不再依赖 fmms WorkStep）============
 export const workStepRepo = {
-  listByWbs: (wbsNodeId: string) =>
-    eadafClient.findFiltered<WorkStep>(R.workStep, { wbs_node_id: wbsNodeId }, { limit: 100 }),
-  list: (params?: FindParams) => eadafClient.find<WorkStep>(R.workStep, params),
+  listByWbs: async (wbsNodeId: string): Promise<FindResult<WorkStep>> => {
+    const cards = await eadafClient.findFiltered<Row>(R.workCard, { wbsNodeId }, { limit: 1 });
+    const card = cards.items[0];
+    const operationInstanceId = card?.operationInstanceId ? String(card.operationInstanceId) : '';
+    if (!operationInstanceId) return { items: [], total: 0 };
+    const steps = await eadafClient.findFiltered<Row>(R.stepInstance, { operationInstanceId }, { limit: 100 });
+    return { items: steps.items.map((row) => mapStepInstance(row, card?.id ? String(card.id) : undefined, wbsNodeId)), total: steps.total };
+  },
+  list: async (params?: FindParams): Promise<FindResult<WorkStep>> => {
+    const res = await eadafClient.find<Row>(R.stepInstance, params);
+    return { items: res.items.map((row) => mapStepInstance(row)), total: res.total };
+  },
 };
 
-// ============ 修理记录（仍是 fmms Bop）============
+// ============ 修理记录（IPS production/RepairRecord，不再依赖 fmms Bop）============
 export const bopRepo = {
-  list: (params?: FindParams) => eadafClient.find<Bop>(R.bop, params),
-  create: (body: Partial<Bop> & { recordNo: string; repairMethod: string; status: string }) =>
-    eadafClient.create<Bop>(R.bop, body as Record<string, unknown>),
+  list: (params?: FindParams) => mappedFind<Bop>(R.repairRecord, mapBop, params),
+  create: (body: Partial<Bop> & { recordNo: string; repairMethod: string; status: string; workCardId?: string; partCode?: string }) =>
+    eadafClient.create<Row>(R.repairRecord, toBop(body)).then(mapBop),
   update: (id: string, body: Partial<Bop>) =>
-    eadafClient.update(R.bop, id, body as Record<string, unknown>),
+    eadafClient.update(R.repairRecord, id, toBop({ ...body, recordNo: body.recordNo ?? '', repairMethod: body.repairMethod ?? '', status: body.status ?? 'completed' })),
 };
 
 // ============ AGV 转运任务 ============

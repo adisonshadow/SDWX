@@ -54,7 +54,8 @@ async function findItemById<T extends { id?: string }>(
   filter: Record<string, unknown>,
   codeField?: string,
 ): Promise<T | null> {
-  const res = await eadafClient.find<T>(routePath, { filter: { ...filter }, limit: 100 });
+  // EADAF Find 不支持 id 过滤；必须分页拉全再本地匹配（不能只扫前 100 行）
+  const res = await eadafClient.findAll<T>(routePath, { filter: { ...filter } });
   const byId = res.items.find((it) => it.id === id);
   if (byId) return byId;
   if (codeField) {
@@ -164,6 +165,8 @@ export const processOperationMaterialRepo = {
 export const inspectionItemRepo = {
   listByProcessStep: (processStepId: string) =>
     eadafClient.findFiltered<InspectionItem>(R.inspectionItem, { processStepId }, { limit: 200 }),
+  create: (body: Record<string, unknown>) =>
+    eadafClient.create<InspectionItem>(R.inspectionItem, body),
   delete: (id: string) => eadafClient.deleteOne(R.inspectionItem, id),
 };
 
@@ -192,6 +195,8 @@ export const bopOperationNodeRepo = {
     eadafClient.findFiltered<BopOperationNode>(R.bopOperationNode, { bopSchemeId }, { limit: 200 }),
   create: (body: Record<string, unknown>) =>
     eadafClient.create<BopOperationNode>(R.bopOperationNode, body),
+  update: (id: string, body: Record<string, unknown>) =>
+    eadafClient.update<BopOperationNode>(R.bopOperationNode, id, body),
   delete: (id: string) => eadafClient.deleteOne(R.bopOperationNode, id),
 };
 
@@ -256,6 +261,24 @@ export const bopInstanceRepo = {
   create: (body: Record<string, unknown>) => eadafClient.create<BopInstance>(R.bopInstance, body),
 };
 
+/** BOM 实例（投产时按方案冻结一棵树） */
+export const bomInstanceRepo = {
+  getByWorkshopOrder: async (workshopOrderId: string) => {
+    const res = await eadafClient.findFiltered<Record<string, unknown>>(R.bomInstance, { workshopOrderId });
+    return res.items[0] ?? null;
+  },
+  create: (body: Record<string, unknown>) => eadafClient.create<Record<string, unknown>>(R.bomInstance, body),
+};
+
+export const bomInstanceNodeRepo = {
+  listByInstance: (bomInstanceId: string) =>
+    eadafClient.findFiltered<Record<string, unknown>>(R.bomInstanceNode, { bomInstanceId }, { limit: 100 }),
+  create: (body: Record<string, unknown>) =>
+    eadafClient.create<Record<string, unknown>>(R.bomInstanceNode, body),
+  update: (id: string, body: Record<string, unknown>) =>
+    eadafClient.update<Record<string, unknown>>(R.bomInstanceNode, id, body),
+};
+
 export const operationInstanceRepo = {
   listByBopInstance: (bopInstanceId: string) =>
     eadafClient.findFiltered<OperationInstance>(R.operationInstance, { bopInstanceId }, { limit: 200 }),
@@ -267,6 +290,7 @@ export const operationInstanceRepo = {
 export const stepInstanceRepo = {
   listByOperation: (operationInstanceId: string) =>
     eadafClient.findFiltered<StepInstance>(R.stepInstance, { operationInstanceId }, { limit: 200 }),
+  create: (body: Record<string, unknown>) => eadafClient.create<StepInstance>(R.stepInstance, body),
   update: (id: string, body: Record<string, unknown>) =>
     eadafClient.update<StepInstance>(R.stepInstance, id, body),
 };
@@ -286,6 +310,11 @@ export const workCardRepo = {
   /** 按 workshopOrderId 列出工卡 */
   listByOrder: (workshopOrderId: string) =>
     eadafClient.findFiltered<WorkCard>(R.workCard, { workshopOrderId }, { limit: 100 }),
+  /** 分页拉全（投产/引擎等需要处理全部工卡的场景） */
+  listAll: (filter?: Record<string, unknown>) =>
+    filter && Object.keys(filter).length > 0
+      ? eadafClient.findAll<WorkCard>(R.workCard, { filter })
+      : eadafClient.findAll<WorkCard>(R.workCard),
   get: async (id: string) => findItemById<WorkCard>(R.workCard, id, {}, 'workCardNo'),
   getByNo: async (workCardNo: string) => {
     const res = await eadafClient.findFiltered<WorkCard>(R.workCard, { workCardNo });
@@ -301,6 +330,17 @@ export const workCardEdgeRepo = {
     eadafClient.findFiltered<WorkCardEdge>(R.workCardEdge, { fromWorkCardId }, { limit: 100 }),
   listByTo: (toWorkCardId: string) =>
     eadafClient.findFiltered<WorkCardEdge>(R.workCardEdge, { toWorkCardId }, { limit: 100 }),
+  /** 全量分页拉取（甘特/详情按令号过滤用，避免只取前 100 条） */
+  listAll: async (): Promise<WorkCardEdge[]> => {
+    const items: WorkCardEdge[] = [];
+    for (let skip = 0; skip < 5000; skip += 100) {
+      const res = await eadafClient.find<WorkCardEdge>(R.workCardEdge, { limit: 100, skip });
+      items.push(...res.items);
+      if (res.items.length < 100) break;
+    }
+    return items;
+  },
+  create: (body: Record<string, unknown>) => eadafClient.create<WorkCardEdge>(R.workCardEdge, body),
 };
 
 // ============ 单台计划 / 工卡任务 ============
@@ -316,6 +356,7 @@ export const singleUnitPlanRepo = {
 };
 
 export const workCardTaskRepo = {
+  get: async (id: string) => findItemById<WorkCardTask>(R.workCardTask, id, {}),
   listByPlan: (singleUnitPlanId: string) =>
     eadafClient.findFiltered<WorkCardTask>(R.workCardTask, { singleUnitPlanId }, { limit: 200 }),
   listByOrder: async (workshopOrderId: string): Promise<FindResult<WorkCardTask>> => {
@@ -437,15 +478,15 @@ export const workCardPlanSlotRepo = {
   listByCard: (workCardId: string) =>
     eadafClient.findFiltered<WorkCardPlanSlot>(R.workCardPlanSlot, { workCardId }, { limit: 100 }),
   listByWorkstation: async (workstationId: string): Promise<FindResult<WorkCardPlanSlot>> => {
-    // 先取该工位下工卡，再取其时段
-    const cards = await eadafClient.findFiltered<WorkCard>(R.workCard, { workstationId }, { limit: 200 });
-    const cardIds = cards.items.map((c) => c.id).filter(Boolean) as string[];
-    if (cardIds.length === 0) return { items: [], total: 0 };
-    const all = await Promise.all(cardIds.map((id) => workCardPlanSlotRepo.listByCard(id)));
-    return { items: all.flatMap((r) => r.items), total: all.reduce((s, r) => s + r.total, 0) };
+    // 直接按 workstationId 过滤并分页拉全，避免“先取工位下工卡再逐卡取时段”的 N+1 与 100 条截断
+    return eadafClient.findAll<WorkCardPlanSlot>(R.workCardPlanSlot, {
+      filter: { workstationId },
+    });
   },
   create: (body: Record<string, unknown>) =>
     eadafClient.create<WorkCardPlanSlot>(R.workCardPlanSlot, body),
+  update: (id: string, body: Record<string, unknown>) =>
+    eadafClient.update<WorkCardPlanSlot>(R.workCardPlanSlot, id, body),
 };
 
 // ============ 预警 ============
@@ -556,7 +597,8 @@ export async function checkKit(workCardId: string): Promise<{
   const total = res.items.length;
   const satisfiedCount = res.items.filter((r) => r.satisfied).length;
   return {
-    satisfied: total > 0 && satisfiedCount === total,
+    // 没有齐套要求 = 天然满足，否则无需求工卡永远无法恢复
+    satisfied: total === 0 ? true : satisfiedCount === total,
     total,
     satisfiedCount,
     missing: total - satisfiedCount,

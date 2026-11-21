@@ -58,7 +58,7 @@ export default function NotifyAppLogin() {
       return;
     }
     saveAuthReturnPath('/auth/notify-app');
-    window.location.href = buildSsoLoginUrl();
+    window.location.href = await buildSsoLoginUrl();
   };
 
   useEffect(() => {

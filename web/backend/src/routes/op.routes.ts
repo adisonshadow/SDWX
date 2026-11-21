@@ -10,6 +10,16 @@ import { authenticate } from '../middleware/auth.js';
 import { opHub } from '../ws/opHub.js';
 import * as repo from '../eadaf/repositories.js';
 import { eadafClient, EadafError } from '../eadaf/EADAFClient.js';
+import { bffOrigin } from '../utils/publicOrigin.js';
+import {
+  MeasurementAdapterError,
+  dispatchMeasurementTask,
+  getAdapterCallback,
+  getAdapterHealth,
+  measurementCallbackUrl,
+  registerAdapterCallback,
+  resolveAdapterEndpoint,
+} from '../measurement/adapter.js';
 import {
   WS_EVENTS,
   INGEST_ROUTE,
@@ -157,6 +167,11 @@ opRouter.patch('/workcards/:id/progress', async (req, res) => {
 opRouter.post('/workcards/:id/submit', async (req, res) => {
   try {
     const id = req.params.id;
+    const card = await repo.workCardRepo.get(id);
+    if (!card) return res.status(404).json({ code: 404, message: '工卡不存在', data: null });
+    if (card.status === 'completed' || card.status === 'cancelled') {
+      return res.status(409).json({ code: 409, message: `工卡当前状态 ${card.status}，不能提交`, data: null });
+    }
     const now = new Date().toISOString();
     const updateBody: Record<string, unknown> = {
       status: 'completed',
@@ -171,19 +186,15 @@ opRouter.post('/workcards/:id/submit', async (req, res) => {
         id: operatorId,
         name: operatorName,
       });
-      const resultData = req.body.inspection_result as InspectionResultData;
-      if (resultData.summary) {
-        updateBody.qualified_parts = resultData.summary.qualified;
-        updateBody.unqualified_parts = resultData.summary.unqualified;
-      }
-    } else {
-      const records = await repo.inspectionRecordRepo.listByWorkCard(id);
-      const qualified = records.items.filter((r) => r.result === 'qualified').length;
-      const unqualified = records.items.filter((r) => r.result === 'unqualified').length;
-      if (records.items.length > 0) {
-        updateBody.qualified_parts = qualified;
-        updateBody.unqualified_parts = unqualified;
-      }
+    }
+
+    // 结卡统计按“零件”口径：qualified_parts / unqualified_parts 表示零件数，不是检测项数
+    const parts = await repo.workCardPartRepo.listByCard(id);
+    if (parts.items.length > 0) {
+      updateBody.qualified_parts = parts.items.filter((p) => p.disposal_result === 'qualified').length;
+      updateBody.unqualified_parts = parts.items.filter(
+        (p) => p.disposal_result != null && p.disposal_result !== 'qualified',
+      ).length;
     }
 
     await repo.workCardRepo.update(id, updateBody);
@@ -195,17 +206,13 @@ opRouter.post('/workcards/:id/submit', async (req, res) => {
   }
 });
 
-/** 保存检测结果（写入 InspectionRecord，并更新工卡合格/不合格计数） */
+/** 保存检测结果（只写 InspectionRecord；工卡合格/不合格数按零件口径在结卡时统计） */
 opRouter.post('/workcards/:id/inspection-result', async (req, res) => {
   try {
     const resultData = req.body as InspectionResultData;
     const operatorId = req.user?.user_id ?? req.user?.id;
     const operatorName = req.user?.name ?? req.user?.username;
     await repo.saveInspectionResultData(req.params.id, resultData, { id: operatorId, name: operatorName });
-    await repo.workCardRepo.update(req.params.id, {
-      qualified_parts: resultData.summary?.qualified,
-      unqualified_parts: resultData.summary?.unqualified,
-    });
     res.json({ code: 200, message: 'success', data: { saved: true } });
   } catch (e) {
     handleError(res, e);
@@ -357,6 +364,74 @@ opRouter.get('/calls', async (req, res) => {
   }
 });
 
+/** 受理呼叫：sent → accepted（接收端/工位端都可调用） */
+opRouter.patch('/calls/:id/accept', async (req, res) => {
+  try {
+    const call = await repo.notificationRepo.get(req.params.id);
+    if (!call) return res.status(404).json({ code: 404, message: '呼叫不存在', data: null });
+    if (call.status !== 'sent') {
+      return res.status(409).json({ code: 409, message: `呼叫当前状态 ${call.status}，不能受理`, data: null });
+    }
+    const acceptedBy =
+      (typeof req.body?.accepted_by === 'string' && req.body.accepted_by) ||
+      req.user?.name ||
+      req.user?.username ||
+      'unknown';
+    await repo.notificationRepo.update(req.params.id, {
+      status: 'accepted',
+      accepted_by: acceptedBy,
+      accepted_at: new Date().toISOString(),
+      is_responded: true,
+    });
+    const updated = await repo.notificationRepo.get(req.params.id);
+    opHub.broadcast({ type: WS_EVENTS.CALL_RECEIVED, payload: updated });
+    res.json({ code: 200, message: 'success', data: updated });
+  } catch (e) {
+    handleError(res, e);
+  }
+});
+
+/** 完成呼叫：accepted/sent → completed */
+opRouter.patch('/calls/:id/complete', async (req, res) => {
+  try {
+    const call = await repo.notificationRepo.get(req.params.id);
+    if (!call) return res.status(404).json({ code: 404, message: '呼叫不存在', data: null });
+    if (call.status === 'completed' || call.status === 'cancelled') {
+      return res.status(409).json({ code: 409, message: `呼叫当前状态 ${call.status}，不能完成`, data: null });
+    }
+    await repo.notificationRepo.update(req.params.id, {
+      status: 'completed',
+      completed_at: new Date().toISOString(),
+      is_responded: true,
+    });
+    const updated = await repo.notificationRepo.get(req.params.id);
+    opHub.broadcast({ type: WS_EVENTS.CALL_RECEIVED, payload: updated });
+    res.json({ code: 200, message: 'success', data: updated });
+  } catch (e) {
+    handleError(res, e);
+  }
+});
+
+/** 取消呼叫：未完成的呼叫可取消 */
+opRouter.patch('/calls/:id/cancel', async (req, res) => {
+  try {
+    const call = await repo.notificationRepo.get(req.params.id);
+    if (!call) return res.status(404).json({ code: 404, message: '呼叫不存在', data: null });
+    if (call.status === 'completed' || call.status === 'cancelled') {
+      return res.status(409).json({ code: 409, message: `呼叫当前状态 ${call.status}，不能取消`, data: null });
+    }
+    await repo.notificationRepo.update(req.params.id, {
+      status: 'cancelled',
+      is_responded: true,
+    });
+    const updated = await repo.notificationRepo.get(req.params.id);
+    opHub.broadcast({ type: WS_EVENTS.CALL_RECEIVED, payload: updated });
+    res.json({ code: 200, message: 'success', data: updated });
+  } catch (e) {
+    handleError(res, e);
+  }
+});
+
 // ============ 修理（委外/报废）============
 opRouter.post('/outsource', async (req, res) => {
   try {
@@ -380,6 +455,7 @@ opRouter.post('/outsource', async (req, res) => {
           order_no,
           workCardId: source_card_id,
           outsource_company: company,
+          outsource_party: company,
           part_code: code,
           part_name: part_name ?? code,
           quantity: quantity ?? 1,
@@ -432,7 +508,8 @@ opRouter.post('/disposal/repair', async (req, res) => {
       repairDate: new Date().toISOString(),
       responsiblePerson: operatorName,
       status: 'completed',
-      remark: [work_card_id && `work_card_id=${work_card_id}`, part_id && `part_id=${part_id}`].filter(Boolean).join('; ') || undefined,
+      workCardId: work_card_id,
+      remark: [part_id && `part_id=${part_id}`].filter(Boolean).join('; ') || undefined,
     });
     res.json({ code: 200, message: 'success', data: record });
   } catch (e) {
@@ -570,6 +647,7 @@ opRouter.post('/inventory/transaction', async (req, res) => {
       part_code: code,
       part_name: part_name as string | undefined,
       quantity,
+      unit: unit as string | undefined,
       operator_id: operatorId,
       operator_name: operatorName,
       transaction_time: (rest.transaction_time as string) ?? new Date().toISOString(),
@@ -737,5 +815,110 @@ opRouter.get('/agv', async (req, res) => {
     res.json({ code: 200, message: 'success', data: result });
   } catch (e) {
     handleError(res, e);
+  }
+});
+
+// ============ 测量适配程序 measurement-exe ============
+
+function measurementErrorStatus(e: unknown): number {
+  if (e instanceof MeasurementAdapterError) {
+    if (e.status >= 400 && e.status <= 599) return e.status;
+  }
+  return 502;
+}
+
+/** 测量适配程序健康 + 当前回调地址（联调用；按工位解析 IP/端口） */
+opRouter.get('/measurement/exe', async (req, res) => {
+  try {
+    const stationCode = typeof req.query.station_code === 'string' ? req.query.station_code : undefined;
+    const endpoint = await resolveAdapterEndpoint({ stationCode });
+    const [health, callback] = await Promise.all([
+      getAdapterHealth(endpoint.baseUrl),
+      getAdapterCallback(endpoint.baseUrl),
+    ]);
+    res.json({
+      code: 200,
+      message: 'success',
+      data: {
+        station: {
+          code: endpoint.stationCode ?? null,
+          name: endpoint.stationName ?? null,
+          adapter_base_url: endpoint.baseUrl,
+          source: endpoint.source,
+        },
+        health,
+        callback,
+        expected_callback_url: measurementCallbackUrl(bffOrigin(req)),
+      },
+    });
+  } catch (e) {
+    res.status(measurementErrorStatus(e)).json({
+      code: measurementErrorStatus(e),
+      message: (e as Error).message,
+      data: null,
+    });
+  }
+});
+
+/** 把 BFF 回调地址注册到指定工位的测量适配程序（不传 callback_url 时按本次请求 Host 拼） */
+opRouter.put('/measurement/exe/callback', async (req, res) => {
+  try {
+    const stationCode =
+      typeof req.body?.station_code === 'string' ? req.body.station_code : undefined;
+    const endpoint = await resolveAdapterEndpoint({ stationCode });
+    const requested =
+      typeof req.body?.callback_url === 'string' ? req.body.callback_url.trim() : '';
+    const callbackUrl = requested || measurementCallbackUrl(bffOrigin(req));
+    const result = await registerAdapterCallback(endpoint.baseUrl, callbackUrl);
+    res.json({
+      code: 200,
+      message: '回调地址已注册',
+      data: {
+        station_code: endpoint.stationCode ?? null,
+        adapter_base_url: endpoint.baseUrl,
+        callbackUrl,
+        adapter: result,
+      },
+    });
+  } catch (e) {
+    res.status(measurementErrorStatus(e)).json({
+      code: measurementErrorStatus(e),
+      message: (e as Error).message,
+      data: null,
+    });
+  }
+});
+
+/**
+ * 点击检测项 → 向 measurement-exe 下发测量任务。
+ * body: { work_card_id, item_code, station_code?, station_name? }
+ */
+opRouter.post('/measurement/tasks', async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as {
+      work_card_id?: string;
+      item_code?: string;
+      station_code?: string;
+      station_name?: string;
+    };
+    const data = await dispatchMeasurementTask(
+      {
+        workCardId: body.work_card_id ?? '',
+        itemCode: body.item_code ?? '',
+        stationCode: body.station_code,
+        stationName: body.station_name,
+      },
+      bffOrigin(req),
+    );
+    // eslint-disable-next-line no-console
+    console.log(
+      `[measurement] card=${body.work_card_id} item=${body.item_code} station=${data.stationCode ?? '-'} adapter=${data.adapterBaseUrl} task=${data.taskId} device=${data.deviceType}/${data.paramCode}`,
+    );
+    res.json({ code: 200, message: '测量任务已下发', data });
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error(`[measurement] 下发失败 card=${req.body?.work_card_id} item=${req.body?.item_code}: ${(e as Error).message}`);
+    const status = measurementErrorStatus(e);
+    res.status(status).json({ code: status, message: (e as Error).message, data: null });
   }
 });

@@ -85,6 +85,17 @@ export async function patch<T>(path: string, body?: unknown): Promise<T> {
   return parse<T>(res);
 }
 
+/** PUT 请求 */
+export async function put<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  return parse<T>(res);
+}
+
 /** 上传文件 (base64) */
 export async function upload(path: string, filename: string, file: File): Promise<{ object_id: string }> {
   const data = await fileToBase64(file);

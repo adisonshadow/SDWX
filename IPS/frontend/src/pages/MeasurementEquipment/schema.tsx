@@ -1,7 +1,7 @@
 /** 测量设备列定义 */
 import type { ProColumns } from '@ant-design/pro-components';
 import { Tag } from 'antd';
-import { MEASUREMENT_EQUIPMENT_STATUS_OPTIONS } from '@/constants/enums';
+import { MEASUREMENT_EQUIPMENT_STATUS_OPTIONS, MEASUREMENT_DEVICE_TYPE_LABELS, MEASUREMENT_DEVICE_TYPE_OPTIONS } from '@/constants/enums';
 
 export const measurementEquipmentColumns: ProColumns<Record<string, any>>[] = [
   {
@@ -38,9 +38,22 @@ export const measurementEquipmentColumns: ProColumns<Record<string, any>>[] = [
         MEASUREMENT_EQUIPMENT_STATUS_OPTIONS.find((o) => o.value === r.status)?.label ??
         r.status;
       const color =
-        r.status === 'ACTIVE' ? 'green' : r.status === 'IN_CALIBRATION' ? 'gold' : 'default';
+        r.status === 'normal' ? 'green' : r.status === 'pending_calibration' ? 'gold' : 'red';
       return <Tag color={color}>{label || '—'}</Tag>;
     },
+  },
+  {
+    title: '适配程序设备类型',
+    dataIndex: 'deviceType',
+    width: 190,
+    valueType: 'select',
+    fieldProps: { options: MEASUREMENT_DEVICE_TYPE_OPTIONS, allowClear: true },
+    render: (_, r) =>
+      r.deviceType ? (
+        <Tag color="blue">{MEASUREMENT_DEVICE_TYPE_LABELS[r.deviceType] ?? r.deviceType}</Tag>
+      ) : (
+        <Tag>未接入</Tag>
+      ),
   },
   {
     title: '最近校准',

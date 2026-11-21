@@ -12,7 +12,7 @@ import {
 } from '@ant-design/icons';
 import type { ActionType } from '@ant-design/pro-components';
 import { PageContainer } from '@ant-design/pro-components';
-import { Button, Form, Input, InputNumber, Modal, Select, Switch } from 'antd';
+import { Button, Col, Form, Input, InputNumber, Modal, Row, Select, Switch } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { UrlSyncedProTable } from '@/components/UrlSyncedProTable';
@@ -22,7 +22,7 @@ import {
   TableActionButton,
 } from '@/components/TableActions';
 import { DEFAULT_PRO_TABLE_OPTIONS } from '@/constants/proTable';
-import { WORK_AREA_TYPE_OPTIONS } from '@/constants/enums';
+import { LINE_ZONE_OPTIONS, WORK_AREA_TYPE_OPTIONS } from '@/constants/enums';
 import { useProTableSearchCollapse } from '@/hooks/useProTableSearchCollapse';
 import {
   createWorkstation,
@@ -70,6 +70,10 @@ export default function WorkstationConfigPage() {
       stationNo: record.stationNo,
       name: record.name,
       areaType: record.areaType,
+      lineZone: record.lineZone,
+      measurementHost: record.measurementHost,
+      measurementPort:
+        record.measurementPort != null ? Number(record.measurementPort) : undefined,
       dailyLoadHours:
         record.dailyLoadHours != null ? Number(record.dailyLoadHours) : undefined,
       pipelineCapacityFactor:
@@ -90,6 +94,9 @@ export default function WorkstationConfigPage() {
         stationNo: values.stationNo,
         name: values.name,
         areaType: values.areaType,
+        lineZone: values.lineZone,
+        measurementHost: values.measurementHost,
+        measurementPort: values.measurementPort,
         dailyLoadHours: values.dailyLoadHours,
         pipelineCapacityFactor: values.pipelineCapacityFactor,
         enabled: values.enabled !== false,
@@ -232,42 +239,82 @@ export default function WorkstationConfigPage() {
         onOk={() => void submit()}
         confirmLoading={submitting}
         destroyOnHidden
-        width={520}
+        width={800}
       >
         <Form form={form} layout="vertical" style={{ marginTop: 8 }}>
-          <Form.Item
-            name="stationNo"
-            label="工位编号"
-            rules={[{ required: true, message: '请填写工位编号' }]}
-          >
-            <Input placeholder="如 WS-DIS-01" disabled={!!editing} />
-          </Form.Item>
-          <Form.Item
-            name="name"
-            label="名称"
-            rules={[{ required: true, message: '请填写名称' }]}
-          >
-            <Input placeholder="如 分解工位 01" />
-          </Form.Item>
-          <Form.Item
-            name="areaType"
-            label="区站分类"
-            rules={[{ required: true, message: '请选择分类' }]}
-          >
-            <Select options={WORK_AREA_TYPE_OPTIONS} placeholder="选择区站类型" />
-          </Form.Item>
-          <Form.Item name="dailyLoadHours" label="日负荷（小时）">
-            <InputNumber min={0} step={0.5} style={{ width: '100%' }} />
-          </Form.Item>
-          <Form.Item name="pipelineCapacityFactor" label="管道容量系数">
-            <InputNumber min={1} max={10} step={0.5} style={{ width: '100%' }} />
-          </Form.Item>
-          <Form.Item name="enabled" label="启用" valuePropName="checked">
-            <Switch checkedChildren="启用" unCheckedChildren="禁用" />
-          </Form.Item>
-          <Form.Item name="remark" label="备注">
-            <Input.TextArea rows={2} />
-          </Form.Item>
+          <Row gutter={16}>
+            <Col xs={24} md={12}>
+              <Form.Item
+                name="stationNo"
+                label="工位编号"
+                rules={[{ required: true, message: '请填写工位编号' }]}
+              >
+                <Input placeholder="如 WS-DIS-01" disabled={!!editing} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item
+                name="name"
+                label="名称"
+                rules={[{ required: true, message: '请填写名称' }]}
+              >
+                <Input placeholder="如 分解工位 01" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item
+                name="areaType"
+                label="平台区站分类"
+                tooltip="EADAF 平台的区域类型（分解/故检/装配等），用于平台侧统计与权限"
+                rules={[{ required: true, message: '请选择分类' }]}
+              >
+                <Select options={WORK_AREA_TYPE_OPTIONS} placeholder="选择区站类型" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item
+                name="lineZone"
+                label="产线区站"
+                tooltip="这条产线被划分成的区域：分拣/故检/修理/收发…；工位类型（stationType）是区站下的执行类型"
+              >
+                <Select options={LINE_ZONE_OPTIONS} placeholder="选择产线区站" allowClear />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item
+                name="measurementHost"
+                label="测量适配程序 IP"
+                tooltip="这台工位机上 measurement-exe 的 IP/主机名；工位端点击检测项会向该地址下发测量任务"
+              >
+                <Input placeholder="如 192.168.3.133（本机可用 127.0.0.1）" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item name="measurementPort" label="测量适配程序端口">
+                <InputNumber min={1} max={65535} step={1} style={{ width: '100%' }} placeholder="默认 3133" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item name="dailyLoadHours" label="日负荷（小时）">
+                <InputNumber min={0} step={0.5} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item name="pipelineCapacityFactor" label="管道容量系数">
+                <InputNumber min={1} max={10} step={0.5} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col span={24}>
+              <Form.Item name="enabled" label="启用" valuePropName="checked">
+                <Switch checkedChildren="启用" unCheckedChildren="禁用" />
+              </Form.Item>
+            </Col>
+            <Col span={24}>
+              <Form.Item name="remark" label="备注">
+                <Input.TextArea rows={2} />
+              </Form.Item>
+            </Col>
+          </Row>
         </Form>
       </Modal>
     </PageContainer>

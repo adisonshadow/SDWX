@@ -5,6 +5,7 @@
 #include "logs.h"
 
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -14,12 +15,21 @@ struct FieldView {
   std::string value;
 };
 
+struct ImageRef {
+  std::string fileName;
+  std::string path;  // 本机文件路径，空表示没有下载到本地
+};
+
 struct RowView {
   std::string code;
   std::string title;
   std::string requirementText;
   std::string valueText;
   bool collected = false;
+  bool image = false;
+  bool file = false;
+  std::vector<ImageRef> images;
+  ImageRef report;  // file 类型采集项（目前是测量报告）
   std::vector<FieldView> requirements;
 };
 
@@ -30,6 +40,9 @@ struct TaskView {
   std::string contextText;
   bool allCollected = false;
   bool pending = false;
+  bool endoscope = false;
+  bool camera = false;
+  bool barcode = false;
   std::vector<FieldView> targets;
   std::vector<RowView> rows;
 };
@@ -45,6 +58,7 @@ class TaskService {
   void setCallbackRetryMs(int milliseconds);
   ProcessMode processMode() const;
   void setProcessMode(ProcessMode mode);
+  void setMockCollect(bool enabled);
   bool mockCollectEnabled() const;
   std::string logFilePath() const;
   void updateSettings(ProcessMode mode, bool mockCollect, const std::string& logFile);
@@ -53,6 +67,7 @@ class TaskService {
   HttpResult getCallback() const;
   HttpResult putCallback(const nlohmann::json& body);
   HttpResult acceptTask(const nlohmann::json& body);
+  bool createSimulatedTask(const std::string& deviceType, std::string& taskId, std::string& message);
   HttpResult health() const;
 
   HttpResult testCollect(const nlohmann::json& body);
@@ -60,6 +75,21 @@ class TaskService {
   HttpResult testClear(const nlohmann::json& body);
   HttpResult testSubmit(const nlohmann::json& body);
   HttpResult testGet(const std::string& taskId) const;
+  bool attachEndoscopeFile(const std::string& code, const std::string& fileName, const std::string& mimeType,
+                           const std::string& base64, const std::string& localPath, const std::string& source,
+                           std::string& message);
+  bool removeEndoscopeReport(std::string& removedPath, std::string& message);
+  bool removeEndoscopeImage(const std::string& fileName, std::string& removedPath, std::string& message);
+  bool setTaskBool(const std::string& taskId, const std::string& code, bool value, std::string& message);
+  bool attachBarcode(const std::string& value, std::string& message);
+  bool attachCmmValues(const std::map<std::string, double>& values, const std::string& source, std::string& taskId,
+                       std::string& message);
+  bool attachDeflectionValues(const std::map<std::string, double>& values, const std::string& source,
+                              std::string& taskId, std::string& message);
+  bool attachCameraShot(const std::string& taskId, const std::string& fileName, const std::string& mimeType,
+                        const std::string& base64, const std::string& description, std::string& code,
+                        std::string& message);
+  bool detachCameraShot(const std::string& taskId, const std::string& fileName, std::string& message);
 
   std::vector<TaskView> views() const;
   void tick();
@@ -70,6 +100,8 @@ class TaskService {
     nlohmann::json requirement = nullptr;
     bool collected = false;
     nlohmann::json value = nullptr;
+    // 内窥图像/报告文件名 -> 本机下载路径，只用于面板显示，不随结果回调。
+    std::map<std::string, std::string> localPaths;
   };
 
   enum class Phase { Pending, Finishing };
@@ -102,6 +134,7 @@ class TaskService {
   void loadAppSettings();
   void saveAppSettings() const;
   std::string defaultLogPath() const;
+  HttpResult acceptTaskInternal(const nlohmann::json& body, bool requireCallback);
   HttpResult mutateCollect(const nlohmann::json& body, bool retest);
   bool fillItem(Item& item, const std::string& deviceType);
   std::string valueText(const Item& item, const std::string& deviceType) const;
@@ -117,7 +150,7 @@ class TaskService {
   std::string callbackUpdatedAt_;
   std::vector<Task> tasks_;
   ProcessMode mode_ = ProcessMode::Overwrite;
-  bool mockCollect_ = true;
+  bool mockCollect_ = false;
   std::string logFile_;
   int timeoutSeconds_ = 1800;
   int retryMs_ = 5000;

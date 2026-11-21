@@ -152,6 +152,23 @@ export class EADAFClient {
   }
 
   /**
+   * 分页拉全（limit 上限 100，逐页 skip 直到不足一页）。
+   * 需要“按 id 取单条 / 全量聚合”时使用，避免只扫前 100 行。
+   */
+  async findAll<T>(
+    routePath: string,
+    params: Omit<FindParams, 'limit' | 'skip'> = {},
+  ): Promise<FindResult<T>> {
+    const items: T[] = [];
+    for (let skip = 0; skip < 10000; skip += 100) {
+      const res = await this.find<T>(routePath, { ...params, limit: 100, skip });
+      items.push(...res.items);
+      if (res.items.length < 100) break;
+    }
+    return { items, total: items.length };
+  }
+
+  /**
    * 创建 (Create) — body 包在 { body: {...} } 里。
    * 响应 data 为 { item: {...} }，解包返回实体本身。
    *

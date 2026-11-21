@@ -2,12 +2,30 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 namespace {
 
 const char* kTinyJpeg =
     "/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAkGBxMTEhUTExMWFRUXGBcYGBgYGBoYGBgYGBgaGBgYGBgcIS4lHB4rIRgYJjgmKy8xNTU1GiQ7QDs0Py40NTEBDAwMEA8QHhISHjQrJCs0NDQ2NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NP/AABEIAAEAAQMBIgACEQEDEQH/xAAUAAEAAAAAAAAAAAAAAAAAAAAH/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AfwD/2Q==";
+
+// 一个最小的合法 docx（测量报告模拟值），Word/WPS 能直接打开。
+const char* kTinyDocx =
+    "UEsDBBQAAAAIANtydF0XmADX6wAAALIBAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbH1QyU4DMQy98xWRr2gmAweEUKc9"
+    "sByBQ/kAK/HMRM2mOC3t3+NpoQdUONpvs99itQ9e7aiwS7GHm7YDRdEk6+LYw8f6pbkHxRWjRZ8i9XAghtXyarE+ZGIl4sg9"
+    "TLXmB63ZTBSQ25QpCjKkErDKWEad0WxwJH3bdXfapFgp1qbOHiBmTzTg1lf1vJf96ZJCnkE9nphzWA+Ys3cGq+B6F+2vmOY7"
+    "ohXlkcOTy3wtBNCXI2bo74Qf4ZuUU5wl9Y6lvmIQmv5MxWqbzDaItP3f58KlaRicobN+dsslGWKW1oNvz0hAF88f6GPlyy9QSw"
+    "MEFAAAAAgA23J0XT+t/vqvAAAALAEAAAsAAABfcmVscy8ucmVsc43POw7CMAwA0J1TRN5pWgaEUEMXhNQVlQNEiZtWNB/F4dPb"
+    "k4EBKgZG/57tunnaid0x0uidgKoogaFTXo/OCLh0p/UOGCXptJy8QwEzEjSHVX3GSaY8Q8MYiGXEkYAhpbDnnNSAVlLhA7pc6X20"
+    "MuUwGh6kukqDfFOWWx4/DVigrNUCYqsrYN0c8B/c9/2o8OjVzaJLP3YsOrIso8Ek4OGj5vqdLjILPJ/Dv548vABQSwMEFAAAAAgA"
+    "23J0XZ1z+Xj+AAAAPwEAABEAAAB3b3JkL2RvY3VtZW50LnhtbLOxr8jNUShLLSrOzM+zVTLUM1BSSM1Lzk/JzEu3VQoNcdO1UFIo"
+    "LknMS0nMyc9LtVWqTC1Wsrfjsim3SslPLs1NzStRAJqQV2xVbquUUVJSYKWvX5yckZqbWKyXX5CaB5RLyy/KTSwBcovS9cvzi1IK"
+    "ivKTU4uLgRbk5ugbGRiY6ecmZuYp2QGNTMpPqQTRBSCiCESU2D3b2v2yvf9Z19KnE7ve7+l4tmLhs+757/d02uiDZEFkEZgswNA4"
+    "Z82zae1Pdm97PmUjxJCXDU0vW3ufr+h+uqv/+ayWp3sanvZPhBj4sr395ey251PmP+uY8LihCYvh+jDn6SO8bgcAUEsBAhQAFAAA"
+    "AAgA23J0XReYANfrAAAAsgEAABMAAAAAAAAAAAAAAIABAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwECFAAUAAAACADbcnRdP63+"
+    "+q8AAAAsAQAACwAAAAAAAAAAAAAAgAEcAQAAX3JlbHMvLnJlbHNQSwECFAAUAAAACADbcnRdnXP5eP4AAAA/AQAAEQAAAAAAAAAA"
+    "AAAAgAH0AQAAd29yZC9kb2N1bWVudC54bWxQSwUGAAAAAAMAAwC5AAAAIQMAAAAA";
 
 std::atomic<int> gSeq{0};
 
@@ -49,9 +67,21 @@ nlohmann::json mockCollectValue(const std::string& code, const std::string& valu
     return round3(base + seq * 0.001);
   }
   if (valueType == "string") {
+    if (code == "barcode") {
+      char buffer[32];
+      std::snprintf(buffer, sizeof(buffer), "BC20261120%04d", seq % 10000);
+      return std::string(buffer);
+    }
     return textFor(code) + "#" + std::to_string(seq);
   }
   if (valueType == "boolean") return true;
+  if (valueType == "file") {
+    return {
+        {"mimeType", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+        {"fileName", "mock-report.docx"},
+        {"contentBase64", kTinyDocx},
+    };
+  }
   nlohmann::json image = {
       {"mimeType", "image/jpeg"},
       {"fileName", code + ".jpg"},

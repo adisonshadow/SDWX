@@ -6,6 +6,7 @@
 #include "util.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <unordered_set>
@@ -15,6 +16,48 @@ namespace {
 std::string clipText(std::string text, size_t maxLen) {
   if (text.size() <= maxLen) return text;
   return text.substr(0, maxLen) + "...";
+}
+
+std::string simulatedTaskId(const std::string& deviceType) {
+  static std::atomic<int> sequence{0};
+  std::string tag = "TASK";
+  if (deviceType == "endoscope") tag = "ENDO";
+  else if (deviceType == "handheld_cmm") tag = "CMM";
+  else if (deviceType == "deflection_gauge") tag = "DEFLECT";
+  else if (deviceType == "camera") tag = "CAMERA";
+  else if (deviceType == "barcode") tag = "BARCODE";
+  return "SIM-" + tag + "-" + std::to_string(sequence.fetch_add(1) + 1);
+}
+
+nlohmann::json simulatedParams(const std::string& deviceType) {
+  using nlohmann::json;
+  if (deviceType == "endoscope") {
+    json snapshot = {{"code", "snapshot"}, {"requirement", {{"note", "拍一张内窥图或采用最新图，可多张"}}}};
+    json report = {{"code", "report"}, {"requirement", {{"note", "设备生成 docx 报告时自动填入，没有报告可以不填"}}}};
+    json qualified = {{"code", "qualified"}, {"requirement", {{"note", "由操作人员判定合格或不合格"}}}};
+    return json::array({snapshot, report, qualified});
+  }
+  if (deviceType == "handheld_cmm") {
+    json diameter = {{"code", "inner_diameter"}, {"requirement", {{"nominal", 50.0}, {"upper", 0.02}, {"lower", -0.02}}}};
+    json roundness = {{"code", "roundness"}, {"requirement", {{"upper", 0.015}}}};
+    json cylindricity = {{"code", "cylindricity"}, {"requirement", {{"upper", 0.02}}}};
+    return json::array({diameter, roundness, cylindricity});
+  }
+  if (deviceType == "deflection_gauge") {
+    json span = {{"code", "span"}, {"requirement", {{"nominal", 500.0}}}};
+    json deflection = {{"code", "deflection"}, {"requirement", {{"nominal", 1.2}, {"upper", 0.1}, {"lower", -0.1}}}};
+    json residual = {{"code", "residual_deflection"}, {"requirement", {{"upper", 0.1}}}};
+    return json::array({span, deflection, residual});
+  }
+  if (deviceType == "camera") {
+    json photo = {{"code", "photo"}, {"requirement", {{"note", "拍照后标出问题位置并填写描述"}}}};
+    return json::array({photo});
+  }
+  if (deviceType == "barcode") {
+    json barcode = {{"code", "barcode"}, {"requirement", {{"note", "扫描产品条码"}}}};
+    return json::array({barcode});
+  }
+  return nullptr;
 }
 
 }  // namespace
@@ -89,6 +132,11 @@ TaskService::ProcessMode TaskService::processMode() const {
 void TaskService::setProcessMode(ProcessMode mode) {
   std::lock_guard<std::mutex> lock(mu_);
   mode_ = mode;
+}
+
+void TaskService::setMockCollect(bool enabled) {
+  std::lock_guard<std::mutex> lock(mu_);
+  mockCollect_ = enabled;
 }
 
 bool TaskService::mockCollectEnabled() const {
@@ -196,7 +244,9 @@ HttpResult TaskService::putCallback(const nlohmann::json& body) {
   return result;
 }
 
-HttpResult TaskService::acceptTask(const nlohmann::json& body) {
+HttpResult TaskService::acceptTask(const nlohmann::json& body) { return acceptTaskInternal(body, true); }
+
+HttpResult TaskService::acceptTaskInternal(const nlohmann::json& body, bool requireCallback) {
   auto reject = [&](int status, const std::string& code, const std::string& message, const std::string* taskId,
                     const std::string* deviceType) {
     logEvent("rejected", message, taskId, deviceType, &code);
@@ -224,7 +274,7 @@ HttpResult TaskService::acceptTask(const nlohmann::json& body) {
     if (!deviceType.empty()) devicePtr = &deviceType;
   }
 
-  {
+  if (requireCallback) {
     std::lock_guard<std::mutex> lock(mu_);
     if (callbackUrl_.empty()) {
       return reject(400, "CALLBACK_NOT_REGISTERED", "尚未注册回调地址", taskIdPtr, devicePtr);
@@ -247,7 +297,8 @@ HttpResult TaskService::acceptTask(const nlohmann::json& body) {
       return reject(400, "PARAM_UNKNOWN", std::string(device->name) + "的标准测量参数中不存在该项", taskIdPtr, devicePtr);
     }
     std::string code = param["code"].get<std::string>();
-    if (!findParam(*device, code)) {
+    const ParamDef* paramDef = findParam(*device, code);
+    if (!paramDef) {
       return reject(400, "PARAM_UNKNOWN", std::string(device->name) + "的标准测量参数中不存在 " + code, taskIdPtr, devicePtr);
     }
     if (!seen.insert(code).second) {
@@ -263,6 +314,10 @@ HttpResult TaskService::acceptTask(const nlohmann::json& body) {
     Item item;
     item.code = code;
     item.requirement = requirement ? *requirement : nlohmann::json(nullptr);
+    if (paramDef->hasDefault) {
+      item.value = paramDef->defaultValue;
+      item.collected = true;
+    }
     items.push_back(std::move(item));
   }
 
@@ -305,6 +360,41 @@ HttpResult TaskService::acceptTask(const nlohmann::json& body) {
   HttpResult result;
   result.body = {{"taskId", taskId}, {"deviceType", deviceType}, {"acceptedAt", acceptedAt}};
   return result;
+}
+
+bool TaskService::createSimulatedTask(const std::string& deviceType, std::string& taskId, std::string& message) {
+  const DeviceDef* device = findDevice(deviceType);
+  if (!device) {
+    message = "未知的设备类型";
+    return false;
+  }
+  nlohmann::json params = simulatedParams(deviceType);
+  if (params.is_null() || !params.is_array() || params.empty()) {
+    message = "该设备类型不支持模拟采集任务";
+    return false;
+  }
+  taskId = simulatedTaskId(deviceType);
+  nlohmann::json context = {
+      {"bizObject", "模拟采集任务"},
+      {"bizRef", taskId},
+      {"part", device->name},
+  };
+  nlohmann::json body = {
+      {"taskId", taskId},
+      {"deviceType", deviceType},
+      {"params", std::move(params)},
+      {"context", std::move(context)},
+  };
+  HttpResult result = acceptTaskInternal(body, false);
+  if (result.status < 200 || result.status >= 300) {
+    message = "无法创建模拟任务";
+    if (result.body.is_object() && result.body.contains("message") && result.body["message"].is_string()) {
+      message = result.body["message"].get<std::string>();
+    }
+    return false;
+  }
+  message = "已创建";
+  return true;
 }
 
 bool TaskService::fillItem(Item& item, const std::string& deviceType) {
@@ -395,8 +485,15 @@ std::string TaskService::valueText(const Item& item, const std::string& deviceTy
   if (param && param->valueType == "image" && item.value.is_array()) {
     return "已采集 " + std::to_string(item.value.size()) + " 张图片";
   }
+  if (param && param->valueType == "file" && item.value.is_object() && item.value.contains("fileName") &&
+      item.value["fileName"].is_string()) {
+    return item.value["fileName"].get<std::string>();
+  }
   if (param && param->valueType == "string" && item.value.is_string()) return item.value.get<std::string>();
-  if (param && param->valueType == "boolean" && item.value.is_boolean()) return item.value.get<bool>() ? "是" : "否";
+  if (param && param->valueType == "boolean" && item.value.is_boolean()) {
+    if (item.code == "qualified") return item.value.get<bool>() ? "合格" : "不合格";
+    return item.value.get<bool>() ? "是" : "否";
+  }
   return dumpJson(item.value);
 }
 
@@ -488,8 +585,12 @@ HttpResult TaskService::testSubmit(const nlohmann::json& body) {
     for (auto& task : tasks_) {
       if (task.taskId != taskId) continue;
       if (task.phase != Phase::Pending) return httpError(409, "DEVICE_BUSY", "任务正在提交");
+      const DeviceDef* device = findDevice(task.deviceType);
       for (const auto& item : task.items) {
-        if (!item.collected) return httpError(400, "RESULTS_INCOMPLETE", "尚有参数未采集");
+        if (item.collected) continue;
+        const ParamDef* param = device ? findParam(*device, item.code) : nullptr;
+        if (param && param->optional) continue;
+        return httpError(400, "RESULTS_INCOMPLETE", "尚有参数未采集");
       }
       if (callbackUrl_.empty()) return httpError(400, "CALLBACK_NOT_REGISTERED", "尚未配置回调地址，无法提交");
       job = makeFinishJob(task, true, "", "");
@@ -507,6 +608,514 @@ HttpResult TaskService::testSubmit(const nlohmann::json& body) {
       {"message", posted.delivered ? "" : callbackFailureMessage(posted, callbackUrl)},
   };
   return result;
+}
+
+bool TaskService::attachEndoscopeFile(const std::string& code, const std::string& fileName,
+                                      const std::string& mimeType, const std::string& base64,
+                                      const std::string& localPath, const std::string& source, std::string& message) {
+  if (fileName.empty() || base64.empty()) {
+    message = "内窥镜文件为空";
+    return false;
+  }
+  const DeviceDef* device = findDevice("endoscope");
+  const ParamDef* param = device ? findParam(*device, code) : nullptr;
+  if (!param) {
+    message = "内窥镜任务里没有 " + code + " 采集项";
+    return false;
+  }
+  bool imageItem = param->valueType == "image";
+  bool changed = false;
+  std::string taskId;
+  std::string deviceType;
+  bool hasEndoscopeTask = false;
+  bool hasItem = false;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    for (auto it = tasks_.rbegin(); it != tasks_.rend(); ++it) {
+      if (it->deviceType != "endoscope") continue;
+      hasEndoscopeTask = true;
+      if (it->phase != Phase::Pending) continue;
+      auto item = std::find_if(it->items.begin(), it->items.end(),
+                               [&code](const Item& candidate) { return candidate.code == code; });
+      if (item == it->items.end()) continue;
+      hasItem = true;
+      if (imageItem) {
+        if (!item->value.is_array()) item->value = nlohmann::json::array();
+        bool duplicate = false;
+        for (const auto& image : item->value) {
+          if (image.is_object() && image.contains("fileName") && image["fileName"].is_string() &&
+              image["fileName"].get<std::string>() == fileName) {
+            duplicate = true;
+            break;
+          }
+        }
+        if (duplicate) {
+          message = "该图片已在当前任务中";
+          return true;
+        }
+        if (item->value.size() >= 30) {
+          message = "当前任务的内窥图像已满 30 张，请先提交或清除重测";
+          return false;
+        }
+        item->value.push_back({
+            {"mimeType", mimeType},
+            {"fileName", fileName},
+            {"contentBase64", base64},
+        });
+      } else {
+        item->value = {
+            {"mimeType", mimeType},
+            {"fileName", fileName},
+            {"contentBase64", base64},
+        };
+      }
+      if (!localPath.empty()) item->localPaths[fileName] = localPath;
+      item->collected = true;
+      changed = true;
+      taskId = it->taskId;
+      deviceType = it->deviceType;
+      break;
+    }
+  }
+  if (changed) {
+    // 日志只记事件，不记文件和图片内容。
+    logEvent("collected", std::string(imageItem ? "内窥镜图片已填入 " : "内窥镜报告已填入 ") + source, &taskId,
+             &deviceType, nullptr);
+    notify(false);
+    message = imageItem ? "已填入当前内窥镜任务" : "已填入当前任务的测量报告";
+    return true;
+  }
+  if (!hasEndoscopeTask) message = "没有待处理的内窥镜任务";
+  else if (!hasItem) message = "当前内窥镜任务没有请求该项";
+  else message = "当前内窥镜任务正在提交，无法填入";
+  return false;
+}
+
+bool TaskService::removeEndoscopeReport(std::string& removedPath, std::string& message) {
+  removedPath.clear();
+  bool changed = false;
+  std::string taskId;
+  std::string deviceType;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    for (auto it = tasks_.rbegin(); it != tasks_.rend(); ++it) {
+      if (it->deviceType != "endoscope") continue;
+      if (it->phase != Phase::Pending) {
+        message = "任务正在提交，无法删除";
+        return false;
+      }
+      for (auto& item : it->items) {
+        if (item.code != "report") continue;
+        if (!item.collected) {
+          message = "当前任务没有报告";
+          return false;
+        }
+        if (item.value.is_object() && item.value.contains("fileName") && item.value["fileName"].is_string()) {
+          std::string name = item.value["fileName"].get<std::string>();
+          auto found = item.localPaths.find(name);
+          if (found != item.localPaths.end()) {
+            removedPath = found->second;
+            item.localPaths.erase(found);
+          }
+        }
+        item.value = nullptr;
+        item.collected = false;
+        changed = true;
+        taskId = it->taskId;
+        deviceType = it->deviceType;
+        break;
+      }
+      break;
+    }
+  }
+  if (!changed) {
+    if (message.empty()) message = "没有待处理的内窥镜任务";
+    return false;
+  }
+  logEvent("collected", "已删除测量报告", &taskId, &deviceType, nullptr);
+  notify(false);
+  message = "已删除报告";
+  return true;
+}
+
+bool TaskService::removeEndoscopeImage(const std::string& fileName, std::string& removedPath, std::string& message) {
+  removedPath.clear();
+  if (fileName.empty()) {
+    message = "文件名为空";
+    return false;
+  }
+  bool changed = false;
+  std::string taskId;
+  std::string deviceType;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    for (auto it = tasks_.rbegin(); it != tasks_.rend(); ++it) {
+      if (it->deviceType != "endoscope") continue;
+      if (it->phase != Phase::Pending) {
+        message = "任务正在提交，无法删除";
+        return false;
+      }
+      for (auto& item : it->items) {
+        if (item.code != "snapshot" || !item.value.is_array()) continue;
+        for (auto image = item.value.begin(); image != item.value.end(); ++image) {
+          if (!image->is_object() || !image->contains("fileName") || !(*image)["fileName"].is_string()) continue;
+          if ((*image)["fileName"].get<std::string>() != fileName) continue;
+          item.value.erase(image);
+          auto found = item.localPaths.find(fileName);
+          if (found != item.localPaths.end()) {
+            removedPath = found->second;
+            item.localPaths.erase(found);
+          }
+          if (item.value.empty()) item.collected = false;
+          changed = true;
+          break;
+        }
+        taskId = it->taskId;
+        deviceType = it->deviceType;
+        break;
+      }
+      break;
+    }
+  }
+  if (!changed) {
+    if (message.empty()) message = "没有找到这张图片";
+    return false;
+  }
+  logEvent("collected", "已删除一张内窥图片", &taskId, &deviceType, nullptr);
+  notify(false);
+  message = "已删除图片";
+  return true;
+}
+
+bool TaskService::setTaskBool(const std::string& taskId, const std::string& code, bool value, std::string& message) {
+  bool changed = false;
+  std::string deviceType;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    for (auto& task : tasks_) {
+      if (task.taskId != taskId) continue;
+      if (task.phase != Phase::Pending) {
+        message = "任务正在提交，无法修改";
+        return false;
+      }
+      const DeviceDef* device = findDevice(task.deviceType);
+      for (auto& item : task.items) {
+        if (item.code != code) continue;
+        const ParamDef* param = device ? findParam(*device, item.code) : nullptr;
+        if (!param || param->valueType != "boolean") {
+          message = "该采集项不是是否类";
+          return false;
+        }
+        item.value = value;
+        item.collected = true;
+        changed = true;
+        deviceType = task.deviceType;
+        break;
+      }
+      break;
+    }
+  }
+  if (!changed) {
+    if (message.empty()) message = "未找到该采集项";
+    return false;
+  }
+  logEvent("collected", std::string("操作人员判定：") + (value ? "合格" : "不合格"), &taskId, &deviceType, nullptr);
+  notify(false);
+  message = value ? "已标记为合格" : "已标记为不合格";
+  return true;
+}
+
+bool TaskService::attachCmmValues(const std::map<std::string, double>& values, const std::string& source,
+                                  std::string& taskId, std::string& message) {
+  if (values.empty()) {
+    message = "本次测量没有可用的采集项";
+    return false;
+  }
+  bool filled = false;
+  int matched = 0;
+  std::string id;
+  std::string deviceType;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    for (auto it = tasks_.rbegin(); it != tasks_.rend(); ++it) {
+      if (it->deviceType != "handheld_cmm") continue;
+      if (it->phase != Phase::Pending) {
+        message = "当前三坐标任务正在提交，无法写入";
+        return false;
+      }
+      for (auto& item : it->items) {
+        auto found = values.find(item.code);
+        if (found == values.end()) continue;
+        item.value = found->second;
+        item.collected = true;
+        ++matched;
+      }
+      id = it->taskId;
+      deviceType = it->deviceType;
+      break;
+    }
+    if (id.empty()) {
+      message = "没有待处理的三坐标采集任务";
+      return false;
+    }
+    if (matched == 0) {
+      message = "本次测量没有包含当前任务的采集项";
+      return false;
+    }
+    filled = true;
+    taskId = id;
+  }
+  if (filled) {
+    // 日志只记事件，不记测量值。
+    logEvent("collected", "三坐标测量结果已填入（" + source + "）", &taskId, &deviceType, nullptr);
+    notify(false);
+    message = "已填入当前三坐标任务";
+  }
+  return filled;
+}
+
+bool TaskService::attachDeflectionValues(const std::map<std::string, double>& values, const std::string& source,
+                                         std::string& taskId, std::string& message) {
+  if (values.empty()) {
+    message = "本次测量没有可用的采集项";
+    return false;
+  }
+  bool filled = false;
+  int matched = 0;
+  std::string id;
+  std::string deviceType;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    for (auto it = tasks_.rbegin(); it != tasks_.rend(); ++it) {
+      if (it->deviceType != "deflection_gauge") continue;
+      if (it->phase != Phase::Pending) {
+        message = "当前挠度任务正在提交，无法写入";
+        return false;
+      }
+      for (auto& item : it->items) {
+        auto found = values.find(item.code);
+        if (found == values.end()) continue;
+        item.value = found->second;
+        item.collected = true;
+        ++matched;
+      }
+      id = it->taskId;
+      deviceType = it->deviceType;
+      break;
+    }
+    if (id.empty()) {
+      message = "没有待处理的挠度采集任务";
+      return false;
+    }
+    if (matched == 0) {
+      message = "本次测量没有包含当前任务的采集项";
+      return false;
+    }
+    filled = true;
+    taskId = id;
+  }
+  if (filled) {
+    // 日志只记事件，不记测量值。
+    logEvent("collected", "挠度仪测量结果已填入（" + source + "）", &taskId, &deviceType, nullptr);
+    notify(false);
+    message = "已填入当前挠度任务";
+  }
+  return filled;
+}
+
+bool TaskService::attachBarcode(const std::string& value, std::string& message) {
+  if (value.empty()) {
+    message = "条码为空";
+    return false;
+  }
+  bool filled = false;
+  bool changed = false;
+  std::string taskId;
+  std::string deviceType;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    for (auto it = tasks_.rbegin(); it != tasks_.rend(); ++it) {
+      if (it->deviceType != "barcode") continue;
+      if (it->phase != Phase::Pending) {
+        message = "当前条码任务正在提交，无法写入";
+        return false;
+      }
+      auto item = std::find_if(it->items.begin(), it->items.end(),
+                               [](const Item& candidate) { return candidate.code == "barcode"; });
+      if (item == it->items.end()) continue;
+      changed = !(item->collected && item->value.is_string() && item->value.get<std::string>() == value);
+      item->value = value;
+      item->collected = true;
+      taskId = it->taskId;
+      deviceType = it->deviceType;
+      filled = true;
+      message = changed ? "已填入条码" : "条码未变化";
+      break;
+    }
+    if (!filled) message = "没有待处理的条码采集任务";
+  }
+  if (filled && changed) {
+    // 日志只记事件，不记条码内容。
+    logEvent("collected", "条码已自动填入", &taskId, &deviceType, nullptr);
+    notify(false);
+  }
+  return filled;
+}
+
+bool TaskService::attachCameraShot(const std::string& taskId, const std::string& fileName,
+                                   const std::string& mimeType, const std::string& base64,
+                                   const std::string& description, std::string& code, std::string& message) {
+  if (fileName.empty() || base64.empty()) {
+    message = "拍照为空";
+    return false;
+  }
+  bool changed = false;
+  std::string deviceType;
+  std::string itemName;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    Task* task = nullptr;
+    for (auto& candidate : tasks_) {
+      if (candidate.taskId == taskId) {
+        task = &candidate;
+        break;
+      }
+    }
+    if (!task) {
+      message = "未找到任务";
+      return false;
+    }
+    if (task->deviceType != "camera") {
+      message = "当前任务不是拍照任务";
+      return false;
+    }
+    if (task->phase != Phase::Pending) {
+      message = "任务正在提交，无法修改图片";
+      return false;
+    }
+    const DeviceDef* device = findDevice(task->deviceType);
+    auto isImageItem = [&](const Item& item) {
+      const ParamDef* param = device ? findParam(*device, item.code) : nullptr;
+      return param && param->valueType == "image";
+    };
+    Item* target = nullptr;
+    // 同名图片已经在任务里：就地更新，保持原来填的采集项不变（再次编辑保存走这里）。
+    for (auto& item : task->items) {
+      if (!isImageItem(item) || !item.value.is_array()) continue;
+      for (const auto& image : item.value) {
+        if (image.is_object() && image.contains("fileName") && image["fileName"].is_string() &&
+            image["fileName"].get<std::string>() == fileName) {
+          target = &item;
+          break;
+        }
+      }
+      if (target) break;
+    }
+    if (!target) {
+      for (auto& item : task->items) {
+        if (isImageItem(item) && !item.collected) {
+          target = &item;
+          break;
+        }
+      }
+    }
+    if (!target) {
+      for (auto it = task->items.rbegin(); it != task->items.rend(); ++it) {
+        if (isImageItem(*it)) {
+          target = &*it;
+          break;
+        }
+      }
+    }
+    if (!target) {
+      message = "当前任务没有图片项";
+      return false;
+    }
+    if (!target->value.is_array()) target->value = nlohmann::json::array();
+    bool replaced = false;
+    for (auto& image : target->value) {
+      if (image.is_object() && image.contains("fileName") && image["fileName"].is_string() &&
+          image["fileName"].get<std::string>() == fileName) {
+        image = {{"mimeType", mimeType},
+                 {"fileName", fileName},
+                 {"contentBase64", base64},
+                 {"description", description}};
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      if (target->value.size() >= 30) {
+        message = "当前任务的图片已满 30 张，请先提交或清除重测";
+        return false;
+      }
+      target->value.push_back({{"mimeType", mimeType},
+                               {"fileName", fileName},
+                               {"contentBase64", base64},
+                               {"description", description}});
+    }
+    target->collected = true;
+    code = target->code;
+    const ParamDef* param = device ? findParam(*device, code) : nullptr;
+    itemName = param ? param->name : code;
+    deviceType = task->deviceType;
+    message = "已填入" + itemName;
+    changed = true;
+  }
+  if (changed) {
+    logEvent("collected", "拍照已填入 " + itemName, &taskId, &deviceType, nullptr);
+    notify(false);
+  }
+  return changed;
+}
+
+bool TaskService::detachCameraShot(const std::string& taskId, const std::string& fileName, std::string& message) {
+  if (fileName.empty()) {
+    message = "文件名为空";
+    return false;
+  }
+  bool changed = false;
+  std::string deviceType;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    Task* task = nullptr;
+    for (auto& candidate : tasks_) {
+      if (candidate.taskId == taskId) {
+        task = &candidate;
+        break;
+      }
+    }
+    if (!task) {
+      message = "未找到任务";
+      return false;
+    }
+    if (task->phase != Phase::Pending) {
+      message = "任务正在提交，无法修改图片";
+      return false;
+    }
+    for (auto& item : task->items) {
+      if (!item.value.is_array()) continue;
+      for (auto image = item.value.begin(); image != item.value.end(); ++image) {
+        if (image->is_object() && image->contains("fileName") && (*image)["fileName"].is_string() &&
+            (*image)["fileName"].get<std::string>() == fileName) {
+          item.value.erase(image);
+          if (item.value.empty()) item.collected = false;
+          changed = true;
+          deviceType = task->deviceType;
+          break;
+        }
+      }
+      if (changed) break;
+    }
+  }
+  if (!changed) {
+    message = "任务里没有这张照片";
+    return false;
+  }
+  logEvent("collected", "删除一张拍照", &taskId, &deviceType, nullptr);
+  notify(false);
+  message = "已删除";
+  return true;
 }
 
 HttpResult TaskService::testGet(const std::string& taskId) const {
@@ -538,6 +1147,9 @@ std::vector<TaskView> TaskService::views() const {
     view.taskId = it->taskId;
     view.deviceType = it->deviceType;
     view.deviceName = device ? device->name : it->deviceType;
+    view.endoscope = it->deviceType == "endoscope";
+    view.camera = it->deviceType == "camera";
+    view.barcode = it->deviceType == "barcode";
     view.contextText = clipText(formatContextText(it->context), 480);
     for (const auto& field : listContextFields(it->context)) view.targets.push_back({field.label, field.value});
     view.pending = it->phase == Phase::Pending;
@@ -555,7 +1167,27 @@ std::vector<TaskView> TaskService::views() const {
       }
       row.valueText = valueText(item, it->deviceType);
       row.collected = item.collected;
-      if (!item.collected) view.allCollected = false;
+      row.image = param && param->valueType == "image";
+      row.file = param && param->valueType == "file";
+      if (row.image && item.value.is_array()) {
+        for (const auto& image : item.value) {
+          if (!image.is_object() || !image.contains("fileName") || !image["fileName"].is_string()) continue;
+          std::string name = image["fileName"].get<std::string>();
+          ImageRef ref;
+          ref.fileName = name;
+          auto found = item.localPaths.find(name);
+          if (found != item.localPaths.end()) ref.path = found->second;
+          row.images.push_back(std::move(ref));
+        }
+      }
+      if (row.file && item.value.is_object() && item.value.contains("fileName") && item.value["fileName"].is_string()) {
+        row.report.fileName = item.value["fileName"].get<std::string>();
+        auto found = item.localPaths.find(row.report.fileName);
+        if (found != item.localPaths.end()) row.report.path = found->second;
+      }
+      if (!item.collected) {
+        if (!(param && param->optional)) view.allCollected = false;
+      }
       view.rows.push_back(std::move(row));
     }
     views.push_back(std::move(view));

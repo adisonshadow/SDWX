@@ -107,7 +107,12 @@ export interface Material extends IpsBaseEntity {
 /** ips:master:Workstation 工位 */
 export interface Workstation extends IpsBaseEntity {
   stationNo: string;
-  areaType: string; // WorkAreaType
+  areaType: string; // WorkAreaType（平台区站：DISASSEMBLY/FAULT_REPAIR/...）
+  /** 产线区域/区站编码（SORTING/INSPECTION/REPAIR/RECEIVE_SEND/...），与平台 areaType 分离 */
+  lineZone?: string | null;
+  /** 这台工位机上的测量适配程序（measurement-exe）地址 */
+  measurementHost?: string | null;
+  measurementPort?: string | number | null;
   dailyLoadHours?: string | number | null;
   pipelineCapacityFactor?: string | number | null;
   enabled?: boolean;

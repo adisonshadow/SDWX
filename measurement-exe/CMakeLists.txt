@@ -16,8 +16,19 @@ add_executable(measurement-adapter WIN32
   src/callback.cpp
   src/tasks.cpp
   src/http_server.cpp
+  src/http_client.cpp
   src/panel.cpp
   src/device_probe.cpp
+  src/endoscope.cpp
+  src/camera.cpp
+  src/camera_dshow.cpp
+  src/barcode.cpp
+  src/cmm.cpp
+  src/deflection.cpp
+  src/frame_parse.cpp
+  src/shot.cpp
+  src/andon.cpp
+  src/andon_device.cpp
   app.manifest
   app.rc
 )
@@ -39,10 +50,15 @@ else()
   target_link_options(measurement-adapter PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
 
-target_link_libraries(measurement-adapter PRIVATE ws2_32 winhttp comctl32 shell32 user32 gdi32 gdiplus msimg32 ole32 advapi32 setupapi cfgmgr32)
+target_link_libraries(measurement-adapter PRIVATE ws2_32 winhttp comctl32 shell32 user32 gdi32 gdiplus msimg32 ole32
+                                                   oleaut32 advapi32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid mf
+                                                   windowscodecs strmiids hid)
 
 add_custom_command(TARGET measurement-adapter POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
           "${CMAKE_CURRENT_SOURCE_DIR}/standard-params.json"
           "$<TARGET_FILE_DIR:measurement-adapter>/standard-params.json"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+          "${CMAKE_CURRENT_SOURCE_DIR}/third_party/platform-tools"
+          "$<TARGET_FILE_DIR:measurement-adapter>/platform-tools"
   VERBATIM)

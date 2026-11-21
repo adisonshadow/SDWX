@@ -3,12 +3,20 @@
 #include <atomic>
 #include <thread>
 
+class AndonService;
+class BarcodeService;
+class CameraService;
+class CmmService;
+class DeflectionService;
+class EndoscopeService;
 class LogStore;
 class TaskService;
 
 class HttpServer {
  public:
-  bool start(TaskService& tasks, LogStore& logs, bool autotest, int port);
+  bool start(TaskService& tasks, EndoscopeService& endoscope, AndonService& andon, CameraService& camera,
+             BarcodeService& barcode, CmmService& cmm, DeflectionService& deflection, LogStore& logs, bool autotest,
+             int port);
   void stop();
   ~HttpServer();
 

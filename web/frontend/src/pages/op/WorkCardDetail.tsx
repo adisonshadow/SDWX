@@ -23,6 +23,7 @@ import {
   type WorkStep,
   type WbsNode,
   type ProcessResource,
+  WORK_CARD_STATUS_LABELS,
 } from '@fmms/shared';
 
 /** 兼容 EADAF 返回的 array / record，以及 camelCase / snake_case 字段 */
@@ -165,7 +166,7 @@ export default function WorkCardDetail({
             <Descriptions bordered column={3} size="small" style={{ marginBottom: 20 }}>
               <Descriptions.Item label="工卡号">{card.card_code}</Descriptions.Item>
               <Descriptions.Item label="状态">
-                <Tag>{card.status}</Tag>
+                <Tag>{WORK_CARD_STATUS_LABELS[card.status] ?? card.status}</Tag>
               </Descriptions.Item>
               <Descriptions.Item label="产品">{card.product_name ?? '-'}</Descriptions.Item>
               <Descriptions.Item label="令号">{card.batch_no ?? '-'}</Descriptions.Item>

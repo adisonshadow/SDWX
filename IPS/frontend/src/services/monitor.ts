@@ -17,6 +17,12 @@ export function listWorkHourMedians() {
   return request(`/api/ips/analytics/work-hour-medians`);
 }
 
+/** 指定工卡可用的历史中位数（按产品型号+修理方式+工序匹配） */
+export function getWorkHourMedian(workCardId: string) {
+  const qs = new URLSearchParams({ workCardId }).toString();
+  return request(`/api/ips/analytics/work-hour-median?${qs}`);
+}
+
 /** 管道利用率 */
 export function getUtilization() {
   return request(`/api/ips/analytics/utilization`);

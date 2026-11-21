@@ -10,7 +10,12 @@
     "start": "NODE_ENV=production tsx src/server.ts",
     "typecheck": "tsc --noEmit",
     "seed": "tsx src/scripts/seed.ts",
-    "seed:inspection": "tsx src/scripts/seed-inspection.ts"
+    "seed:inspection": "tsx src/scripts/seed-inspection.ts",
+    "seed:demo": "tsx src/scripts/seed-demo.ts",
+    "seed:measure-test": "tsx src/scripts/seed-measurement-card.ts",
+    "demo:verify": "tsx src/scripts/verify-demo.ts",
+    "cleanup:invalid": "tsx src/scripts/cleanup-invalid-data.ts",
+    "schema:meta": "node scripts/gen-schema-meta.mjs"
   },
   "dependencies": {
     "@ips/shared": "workspace:*",

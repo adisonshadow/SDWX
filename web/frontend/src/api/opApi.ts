@@ -3,7 +3,7 @@
  * 对接 BFF /api/op/* 路由
  * 字段对齐 EADAF apis.json（新字段名）
  */
-import { get, post, patch, upload, type Paged } from './request';
+import { get, post, patch, put, upload, type Paged } from './request';
 import type {
   Workstation,
   WorkCard,
@@ -93,6 +93,38 @@ export const fetchInspectionItems = (params: {
   if (params.partCode) q.set('part_code', params.partCode);
   return get<Paged<InspectionItem>>(`${BASE}/inspection-items?${q}`);
 };
+
+/** 测量设备台账（含适配程序设备类型、状态），用于判断能否下发测量 */
+export const fetchMeasuringTools = () => get<Paged<MeasuringTool>>(`${BASE}/tools`);
+
+// ---- 测量适配程序 measurement-exe ----
+export interface MeasurementTaskResult {
+  taskId: string;
+  deviceType: string;
+  paramCode: string;
+  callbackUrl: string | null;
+  stationCode?: string;
+  adapterBaseUrl: string;
+  requirement: Record<string, unknown> | null;
+}
+
+/** 点击检测项 → 向本机 measurement-exe 下发一笔测量任务 */
+export const createMeasurementTask = (body: {
+  work_card_id: string;
+  item_code: string;
+  station_code?: string;
+  station_name?: string;
+}) => post<MeasurementTaskResult>(`${BASE}/measurement/tasks`, body);
+
+/** 查询测量适配程序健康状态与当前回调地址 */
+export const fetchMeasurementExe = () =>
+  get<{ health: Record<string, unknown>; callback: Record<string, unknown>; expected_callback_url: string }>(
+    `${BASE}/measurement/exe`,
+  );
+
+/** 把 BFF 回调地址注册到 measurement-exe（不传则按当前 Host 生成） */
+export const registerMeasurementCallback = (callbackUrl?: string) =>
+  put<{ callbackUrl: string }>(`${BASE}/measurement/exe/callback`, { callback_url: callbackUrl });
 
 // ---- 测量工具 ----
 export const registerTool = (body: Partial<MeasuringTool> & { tool_code: string; tool_name: string }) =>

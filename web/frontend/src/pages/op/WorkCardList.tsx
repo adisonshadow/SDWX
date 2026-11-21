@@ -8,6 +8,7 @@ import { useEffect, useState, useMemo, useCallback } from 'react';
 import { Spin, Empty, Pagination, Typography } from 'antd';
 import { useOPHeader } from '../../layout/OPHeaderContext';
 import { useLocalConfig } from '../../hooks/useLocalConfig';
+import { useOpWs } from '../../hooks/useOpWs';
 import { fetchWorkCards, fetchWorkstation } from '../../api/opApi';
 import {
   WORK_CARD_STATUS_LABELS,
@@ -75,6 +76,17 @@ export default function WorkCardList({
     load();
   }, [load]);
 
+  // 多端协同：接受/进度/零件处置变化时自动刷新列表，不要求操作员手动点刷新
+  useOpWs(config?.selected_station_code, (msg) => {
+    if (
+      msg.type === 'workcard.status.changed' ||
+      msg.type === 'workcard.pushed' ||
+      msg.type === 'workcard.progress' ||
+      msg.type === 'part.status.changed'
+    ) {
+      load();
+    }
+  });
 
   useOPHeader({ title: headerTitle, onRefresh: load });
 
@@ -133,7 +145,12 @@ export default function WorkCardList({
 function WorkCardCard({ card, onClick }: { card: WorkCard; onClick: () => void }) {
   const status = card.status as WorkCardStatus;
   return (
-    <div className={`op-workcard ${status}`} onClick={onClick}>
+    <div
+      className={`op-workcard ${
+        status === 'in_progress' ? 'processing' : status === 'cancelled' ? 'cancelled' : status
+      }`}
+      onClick={onClick}
+    >
       <span className="op-status-tag">{WORK_CARD_STATUS_LABELS[status] ?? status}</span>
       <div className="op-task-id">{card.card_code}</div>
       {card.product_name && <div className="op-meta-row">产品：{card.product_name}</div>}

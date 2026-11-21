@@ -15,8 +15,9 @@ import { Router } from 'express';
 import { config } from '../config/env.js';
 import { eadafClient, EadafError } from '../eadaf/EADAFClient.js';
 import { inspectionItemRepo, saveInspectionResultData } from '../eadaf/repositories.js';
-import { INGEST_ROUTE } from '@fmms/shared';
-import type { InspectionResultItem } from '@fmms/shared';
+import { opHub } from '../ws/opHub.js';
+import { INGEST_ROUTE, WS_EVENTS } from '@fmms/shared';
+import type { InspectionImage, InspectionResultItem } from '@fmms/shared';
 
 export const collectRouter = Router();
 
@@ -53,9 +54,13 @@ function sourceAllowed(ip: string): boolean {
 
 /**
  * POST /api/collect/measurement
+ * POST /api/collect/measurement-exe
  * 无认证。接收适配程序的测量结果，转发进 EADAF 采集管道。
  */
-collectRouter.post('/measurement', async (req, res) => {
+const handleMeasurementCallback = async (
+  req: import('express').Request,
+  res: import('express').Response,
+) => {
   const ip = clientIp(req);
   const payload = req.body as MeasurementCallback | undefined;
 
@@ -75,13 +80,41 @@ collectRouter.post('/measurement', async (req, res) => {
   const raw = JSON.stringify(payload);
   const startedAt = Date.now();
   try {
+    // 结构化结果（measurement-exe）直接按 item_code 落检测记录，不再进原始帧管道，
+    // 否则 EADAF 采集管道会再生成一条占位 InspectionRecord，页面出现重复记录。
+    const structured = Array.isArray(payload.results);
     const mapped = await writeMatchedResults(payload);
-    await eadafClient.ingest(INGEST_ROUTE, Buffer.from(raw, 'utf8'), 'text/plain; charset=utf-8');
+    if (!structured) {
+      await eadafClient.ingest(INGEST_ROUTE, Buffer.from(raw, 'utf8'), 'text/plain; charset=utf-8');
+    }
+    // 推送给工位端：点击检测项下发测量后，结果回来可直接填入检测表
+    if (payload.status === 'completed' && payload.results?.length) {
+      opHub.broadcastAll({
+        type: WS_EVENTS.COLLECT_FRAME,
+        payload: {
+          task_id: payload.taskId,
+          work_card_id: workCardIdOf(payload.context),
+          device_type: payload.deviceType,
+          completed_at: payload.completedAt,
+          results: payload.results
+            .filter((row) => row.code)
+            .map((row) => ({
+              item_code: row.code,
+              name: row.name,
+              // 图片不广播 base64（前端收到后重新拉 detail 取 objectId/描述）
+              value: Array.isArray(row.value) ? undefined : row.value,
+              image_count: Array.isArray(row.value) ? row.value.length : 0,
+              value_type: row.valueType,
+              unit: row.unit,
+            })),
+        },
+      });
+    }
     // eslint-disable-next-line no-console
     console.log(
       `[collect] ${ip} task=${payload.taskId} device=${payload.deviceType ?? '-'} status=${payload.status} items=${
         payload.results?.length ?? 0
-      } matched=${mapped.matched} → EADAF ok (${Date.now() - startedAt}ms)`,
+      } matched=${mapped.matched} unmatched=${mapped.unmatched.join('|') || '-'} → EADAF ok (${Date.now() - startedAt}ms)`,
     );
     res.json({
       code: 200,
@@ -95,7 +128,11 @@ collectRouter.post('/measurement', async (req, res) => {
     // 502：让适配程序保留任务并提示"未送达"，而不是误报成功
     res.status(502).json({ code: 502, message: `转发 EADAF 失败：${message}`, data: null });
   }
-});
+};
+
+collectRouter.post('/measurement', handleMeasurementCallback);
+// measurement-exe 专用别名：配置到适配程序回调地址用，和 /measurement 同逻辑
+collectRouter.post('/measurement-exe', handleMeasurementCallback);
 
 /** 探活：适配程序/运维用，同样不认证，不暴露任何业务数据 */
 collectRouter.get('/ping', (_req, res) => {
@@ -109,7 +146,7 @@ function workCardIdOf(context: unknown): string | undefined {
   return typeof id === 'string' && id.length > 0 ? id : undefined;
 }
 
-/** results[].code 对检测项 item_code。对上的数字结果写入检测记录；对不上的只留在采集报文里。 */
+/** results[].code 对检测项 item_code。数字/布尔/图片结果写入检测记录；对不上的只留在采集报文里。 */
 async function writeMatchedResults(payload: MeasurementCallback): Promise<{ matched: number; unmatched: string[] }> {
   const workCardId = workCardIdOf(payload.context);
   if (!workCardId || payload.status !== 'completed' || !payload.results?.length) {
@@ -124,8 +161,11 @@ async function writeMatchedResults(payload: MeasurementCallback): Promise<{ matc
       unmatched.push(row.code);
       continue;
     }
-    const photoIds = await photoObjectIds(row);
-    if (typeof row.value !== 'number' && !photoIds) {
+    const images = await uploadImages(row);
+    const isNumber = typeof row.value === 'number';
+    const isBoolean = typeof row.value === 'boolean';
+    const isString = typeof row.value === 'string';
+    if (!isNumber && !isBoolean && !isString && images.length === 0) {
       unmatched.push(row.code);
       continue;
     }
@@ -133,30 +173,53 @@ async function writeMatchedResults(payload: MeasurementCallback): Promise<{ matc
       item_code: row.code,
       inspection_item_id: found.id,
       measured_value: typeof row.value === 'number' ? row.value : undefined,
-      photo_object_ids: photoIds,
-      result: 'pending',
+      text_value: isString ? String(row.value) : undefined,
+      photo_object_ids: images.length > 0 ? [images[0].object_id] : undefined,
+      image_urls: images.length > 0 ? images : undefined,
+      // 布尔项（如内窥镜 qualified）直接给出判定；数字/图片仍由工位端判定
+      result: isBoolean ? ((row.value as boolean) ? 'qualified' : 'unqualified') : 'pending',
       collected_by: 'auto',
       collected_at: payload.completedAt,
     });
   }
   if (items.length > 0) {
-    await saveInspectionResultData(workCardId, {
-      items,
-      summary: { total: items.length, qualified: 0, unqualified: 0, pending: items.length },
-    });
+    const summary = {
+      total: items.length,
+      qualified: items.filter((it) => it.result === 'qualified').length,
+      unqualified: items.filter((it) => it.result === 'unqualified').length,
+      pending: items.filter((it) => it.result === 'pending').length,
+    };
+    await saveInspectionResultData(workCardId, { items, summary });
   }
   return { matched: items.length, unmatched };
 }
 
-async function photoObjectIds(row: NonNullable<MeasurementCallback['results']>[number]): Promise<string[] | undefined> {
-  if (!Array.isArray(row.value)) return undefined;
-  const ids: string[] = [];
+/** 上传回调里的图片（拍照/内窥图），保留文件名、MIME 和每张图的描述 */
+async function uploadImages(
+  row: NonNullable<MeasurementCallback['results']>[number],
+): Promise<InspectionImage[]> {
+  if (!Array.isArray(row.value)) return [];
+  const images: InspectionImage[] = [];
   for (const image of row.value) {
     if (!image || typeof image !== 'object') continue;
-    const file = image as { contentBase64?: string; fileName?: string };
+    const file = image as {
+      contentBase64?: string;
+      fileName?: string;
+      mimeType?: string;
+      description?: string;
+    };
     if (!file.contentBase64) continue;
-    const id = await eadafClient.uploadObject(Buffer.from(file.contentBase64, 'base64'), file.fileName ?? 'photo.jpg');
-    if (id) ids.push(id);
+    const objectId = await eadafClient.uploadObject(
+      Buffer.from(file.contentBase64, 'base64'),
+      file.fileName ?? 'photo.jpg',
+    );
+    if (!objectId) continue;
+    images.push({
+      object_id: objectId,
+      file_name: file.fileName,
+      mime_type: file.mimeType,
+      description: file.description,
+    });
   }
-  return ids.length > 0 ? ids : undefined;
+  return images;
 }

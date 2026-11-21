@@ -210,7 +210,7 @@ export default function FloatingPool() {
             stations.filter((s) => s.id).map((s) => [s.id!, stationLabel(s)]),
           );
 
-          let items = parsed.items.map((row) => ({
+          let items: Array<Record<string, any>> = parsed.items.map((row) => ({
             ...row,
             workshopOrderNo: orderNoById.get(row.workshopOrderId) ?? row.workshopOrderNo,
             operationName: row.operationName || row.name || null,

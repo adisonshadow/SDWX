@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 测量检验域演示数据（幂等）
  *
  * 范围：仅故检修理线 FAULT_REPAIR 已有工位 F01~F05 对应工序/工步。
@@ -313,12 +313,12 @@ async function main() {
 
   // 2) 测量设备
   const equipDefs = [
-    { serialNo: 'ME-FR-MIC-01', name: '外径千分尺 0-25', model: '0-25mm/0.001', status: 'ACTIVE' },
-    { serialNo: 'ME-FR-MIC-02', name: '外径千分尺 25-50', model: '25-50mm/0.001', status: 'ACTIVE' },
-    { serialNo: 'ME-FR-TORQUE-01', name: '扭矩扳手', model: '10-50 N·m', status: 'ACTIVE' },
-    { serialNo: 'ME-FR-ET-01', name: '涡流探伤仪', model: 'ET-200', status: 'ACTIVE' },
-    { serialNo: 'ME-FR-PT-01', name: '荧光渗透套装', model: 'PT-Kit-A', status: 'IN_CALIBRATION' },
-    { serialNo: 'ME-FR-PRESS-01', name: '精密压力表', model: '0-40 MPa', status: 'ACTIVE' },
+    { serialNo: 'ME-FR-MIC-01', name: '外径千分尺 0-25', model: '0-25mm/0.001', status: 'normal' },
+    { serialNo: 'ME-FR-MIC-02', name: '外径千分尺 25-50', model: '25-50mm/0.001', status: 'normal' },
+    { serialNo: 'ME-FR-TORQUE-01', name: '扭矩扳手', model: '10-50 N·m', status: 'normal' },
+    { serialNo: 'ME-FR-ET-01', name: '涡流探伤仪', model: 'ET-200', status: 'normal' },
+    { serialNo: 'ME-FR-PT-01', name: '荧光渗透套装', model: 'PT-Kit-A', status: 'pending_calibration' },
+    { serialNo: 'ME-FR-PRESS-01', name: '精密压力表', model: '0-40 MPa', status: 'normal' },
   ];
   const equipment: MeasurementEquipment[] = [];
   for (const def of equipDefs) {
@@ -335,7 +335,7 @@ async function main() {
     );
     if (eq.id) equipment.push(eq);
   }
-  const activeEquip = equipment.filter((e) => e.status === 'ACTIVE' && e.id);
+  const activeEquip = equipment.filter((e) => e.status === 'normal' && e.id);
 
   // 3) FR 工序检验点 + 检验项
   const opsRes = await eadafClient.find<ProcessOperation>(R.processOperation, { limit: 100 });

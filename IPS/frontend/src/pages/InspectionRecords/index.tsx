@@ -69,7 +69,7 @@ export default function InspectionRecordsPage() {
         const label =
           `${e.name || ''}${e.serialNo ? ` (${e.serialNo})` : ''}`.trim() || e.id;
         equipMap[e.id] = label;
-        if (e.status === 'ACTIVE') equipOptions.push({ value: e.id, label });
+        if (e.status === 'normal') equipOptions.push({ value: e.id, label });
       }
       setEquipNameById(equipMap);
       setEquipOpts(equipOptions);

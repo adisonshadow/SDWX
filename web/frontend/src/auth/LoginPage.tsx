@@ -13,6 +13,7 @@ export default function LoginPage() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const authError = searchParams.get('auth_error');
+  const loggedOut = searchParams.get('logged_out') === '1';
 
   const handleLogin = () => {
     const returnTo =
@@ -50,6 +51,7 @@ export default function LoginPage() {
             <Text type="secondary" style={{ marginBottom: 14 }}>Fault maintenance production line</Text>
           </div>
           {/* <Text type="secondary">请登录</Text> */}
+          {loggedOut ? <Text type="secondary">已退出登录（所有应用已一起退出）</Text> : null}
           {authError ? <Text type="danger">{authError}</Text> : null}
           <Button type="primary" size="large" icon={<LoginOutlined />} block onClick={handleLogin}>
             登 录

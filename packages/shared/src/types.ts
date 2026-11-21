@@ -65,6 +65,11 @@ export interface Workstation {
   station_code: string;
   station_name: string;
   station_type: WorkstationType;
+  /** 产线区域/区站（SORTING/INSPECTION/REPAIR/...），与平台 areaType 分离 */
+  line_zone?: string;
+  /** 这台工位机上的测量适配程序（measurement-exe）地址 */
+  measurement_host?: string;
+  measurement_port?: number;
   location?: string;
   ip_address?: string;
   is_active?: boolean;
@@ -124,6 +129,14 @@ export interface InspectionItem {
   updated_at?: string;
 }
 
+/** 测量图片（拍照/内窥图，带描述） */
+export interface InspectionImage {
+  object_id: string;
+  file_name?: string;
+  mime_type?: string;
+  description?: string;
+}
+
 /** 检测记录 */
 export interface InspectionRecord {
   id?: string;
@@ -134,6 +147,7 @@ export interface InspectionRecord {
   measure_tool_code?: string;
   result?: InspectionResult;
   measured_value?: number;
+  text_value?: string;
   nominal_value?: number;
   upper_tolerance?: number;
   lower_tolerance?: number;
@@ -144,6 +158,7 @@ export interface InspectionRecord {
   operator_name?: string;
   inspect_time?: string;
   photo_object_id?: string;
+  image_urls?: InspectionImage[];
   photo_urls?: Record<string, unknown>;
   raw_data?: string;
   remark?: string;
@@ -157,6 +172,10 @@ export interface MeasuringTool {
   tool_code: string;
   tool_name: string;
   tool_model?: string;
+  /** 设备编号（资产/出厂编号） */
+  serial_no?: string;
+  /** 对应 measurement-exe 的设备类型；空表示暂未接入工位端测量 */
+  device_type?: string;
   protocol_type?: string;
   connection_params?: Record<string, unknown>;
   parseTemplate?: Record<string, unknown>;
@@ -230,6 +249,7 @@ export interface OutsourceOrder {
   operator_id?: string;
   operator_name?: string;
   outsource_company?: string;
+  outsource_party?: string;
   outsource_cost?: number;
   outsource_status: OutsourceStatus | string;
   part_code: string;
@@ -270,6 +290,7 @@ export interface InventoryTransaction {
   part_name?: string;
   transaction_type: 'inbound' | 'outbound' | string;
   quantity: number;
+  unit?: string;
   operator_id?: string;
   operator_name?: string;
   transaction_time: string;
@@ -401,6 +422,8 @@ export interface InspectionResultItem {
   measured_value?: number;
   result: InspectionResult;
   photo_object_ids?: string[];
+  image_urls?: InspectionImage[];
+  text_value?: string;
   collected_at?: string;
   collected_by?: 'auto' | 'manual';
 }

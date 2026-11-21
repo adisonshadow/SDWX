@@ -11,6 +11,9 @@ struct ParamDef {
   std::string valueType;
   std::string unit;
   std::string description;
+  bool optional = false;
+  bool hasDefault = false;
+  nlohmann::json defaultValue = nullptr;
 };
 
 struct DeviceDef {

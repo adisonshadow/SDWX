@@ -16,7 +16,7 @@ import AnimatedOutlet from '@/components/AnimatedOutlet';
 import { buildMenuData, findRouteMeta } from '@/routes/config';
 import { resolveMenuIcon } from '@/constants/menu';
 import { useUserStore } from '@/store/useUserStore';
-import { clearAuth } from '@/auth/auth';
+import { logout } from '@/auth/auth';
 import defaultSettings from '../../config/defaultSettings';
 
 const { Text } = Typography;
@@ -39,8 +39,8 @@ export default function AppLayout() {
   const menuData = decorateIcons(buildMenuData());
 
   const handleLogout = () => {
-    clearAuth();
-    navigate('/auth/login', { replace: true });
+    // 跳 EADAF 单点登出：撤销平台会话，IPS/工位端/通知端一起失效
+    void logout();
   };
 
   return (

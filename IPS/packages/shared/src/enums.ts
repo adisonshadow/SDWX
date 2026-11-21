@@ -165,9 +165,10 @@ export const MeasurementEquipmentStatusEnum = def(
   'ips:master:MeasurementEquipmentStatus',
   '测量设备状态',
   [
-    ['ACTIVE', '在用'],
-    ['IN_CALIBRATION', '校准中'],
-    ['DISABLED', '停用'],
+    // 与 EADAF 实体/apis.json 的枚举值保持一致（web BFF 映射 normal→online、fault→offline）
+    ['normal', '在用'],
+    ['pending_calibration', '校准中'],
+    ['fault', '故障'],
   ],
 );
 export type MeasurementEquipmentStatus = keyof typeof MeasurementEquipmentStatusEnum.values;

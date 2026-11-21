@@ -29,6 +29,8 @@ export interface PendingLogin {
   state: string;
   verifier: string;
   redirectTo: string;
+  /** 发起授权时使用的 redirect_uri；换票时必须原样带回 */
+  redirectUri: string;
   createdAt: number;
 }
 
@@ -39,6 +41,8 @@ export interface Session {
   expiresAt: number;
   /** 会话创建时间（ms），用于兜底 TTL */
   createdAt: number;
+  /** 最近一次向 EADAF 校验会话的时间（ms），用于单点登出探测与限流 */
+  lastValidatedAt?: number;
   sid: string | null;
   user: {
     user_id?: string;

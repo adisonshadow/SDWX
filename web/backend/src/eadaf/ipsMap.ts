@@ -22,6 +22,9 @@ import type {
   TrayHotZone,
   AgvTask,
   WorkCardStatus,
+  Bop,
+  WorkStep,
+  InspectionImage,
 } from '@fmms/shared';
 
 export type Row = Record<string, unknown>;
@@ -110,6 +113,33 @@ function parseJson(value: unknown): Record<string, unknown> | undefined {
   }
 }
 
+/** 解析 InspectionRecord.imageUrls（jsonb/字符串数组），统一成图片对象数组 */
+function parseImages(value: unknown): InspectionImage[] | undefined {
+  let list: unknown = value;
+  if (typeof value === 'string') {
+    try {
+      list = JSON.parse(value) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const maybe = (value as Record<string, unknown>).urls;
+    list = Array.isArray(maybe) ? maybe : undefined;
+  }
+  if (!Array.isArray(list)) return undefined;
+  const images = list
+    .filter((row): row is Record<string, unknown> => !!row && typeof row === 'object')
+    .map((row) => ({
+      object_id: String(row.object_id ?? row.objectId ?? ''),
+      file_name: row.file_name != null ? String(row.file_name) : row.fileName != null ? String(row.fileName) : undefined,
+      mime_type: row.mime_type != null ? String(row.mime_type) : row.mimeType != null ? String(row.mimeType) : undefined,
+      description: row.description != null ? String(row.description) : undefined,
+    }))
+    .filter((row) => row.object_id);
+  return images.length > 0 ? images : undefined;
+}
+
 export function toCardStatus(status: string | undefined): string | undefined {
   if (!status) return undefined;
   return TO_CARD_STATUS[status] ?? status;
@@ -173,12 +203,68 @@ export function toWorkCard(body: Partial<WorkCard> & { workshop_order_id?: strin
   return compact(row);
 }
 
+export function mapBop(row: Row): Bop {
+  return {
+    id: text(row.id),
+    recordNo: text(row.recordNo) ?? '',
+    repairMethod: text(row.repairMethod) ?? '',
+    repairDate: text(row.repairDate),
+    equipmentTooling: text(row.equipmentTooling),
+    process: text(row.process),
+    conclusion: text(row.conclusion),
+    defectDescription: text(row.defectDescription),
+    responsiblePerson: text(row.responsiblePerson),
+    status: text(row.status) ?? 'completed',
+    remark: text(row.remark),
+  };
+}
+
+export function toBop(
+  body: Partial<Bop> & { recordNo: string; repairMethod: string; status: string; workCardId?: string; partCode?: string },
+): Row {
+  return compact({
+    recordNo: body.recordNo,
+    name: body.recordNo,
+    repairMethod: body.repairMethod,
+    repairDate: body.repairDate,
+    equipmentTooling: body.equipmentTooling,
+    process: body.process,
+    conclusion: body.conclusion,
+    defectDescription: body.defectDescription,
+    responsiblePerson: body.responsiblePerson,
+    status: body.status,
+    remark: body.remark,
+    workCardId: body.workCardId,
+    partCode: body.partCode,
+  });
+}
+
+/** IPS StepInstance → 工位端 WorkStep 视图 */
+export function mapStepInstance(row: Row, _workCardId?: string, wbsNodeId?: string): WorkStep {
+  const stepNo = text(row.stepNo);
+  return {
+    id: text(row.id),
+    step_code: stepNo ?? '',
+    step_name: text(row.name) ?? stepNo ?? '',
+    wbs_node_id: wbsNodeId,
+    operation_content: text(row.name),
+    quality_standard: text(row.inspectionResult) === 'PENDING' ? undefined : text(row.inspectionResult),
+    sort_order: Number(stepNo?.replace(/\D/g, '')) || 0,
+    remark: text(row.remark),
+    created_at: text(row.created_at) ?? text(row.createdAt),
+    updated_at: text(row.updated_at) ?? text(row.updatedAt),
+  };
+}
+
 export function mapWorkstation(row: Row): Workstation {
   return {
     id: text(row.id),
     station_code: text(row.stationNo) ?? '',
     station_name: text(row.name) ?? '',
     station_type: (text(row.stationType) ?? text(row.areaType) ?? 'sorting') as Workstation['station_type'],
+    line_zone: text(row.lineZone),
+    measurement_host: text(row.measurementHost),
+    measurement_port: num(row.measurementPort),
     location: text(row.location),
     ip_address: text(row.ipAddress),
     is_active: bool(row.enabled),
@@ -196,6 +282,9 @@ export function toWorkstation(
     stationNo: body.station_code,
     name: body.station_name,
     stationType: body.station_type,
+    lineZone: body.line_zone,
+    measurementHost: body.measurement_host,
+    measurementPort: body.measurement_port,
     location: body.location,
     ipAddress: body.ip_address,
     enabled: body.is_active,
@@ -218,8 +307,10 @@ export function mapWbs(row: Row): WbsNode {
     parent_id: text(row.parentId),
     node_level: num(row.level) ?? 0,
     sort_order: num(row.sortOrder),
+    process_code: text(row.processCode),
     process_name: text(row.processName),
     process_description: text(row.processDescription),
+    process_resources: parseJson(row.processResources),
     estimated_minutes: num(row.estimatedMinutes),
     workstation_type: text(row.workstationType),
     remark: text(row.remark),
@@ -235,8 +326,10 @@ export function toWbs(body: Partial<WbsNode>, creating: boolean): Row {
     parentId: body.parent_id,
     level: body.node_level,
     sortOrder: body.sort_order,
+    processCode: body.process_code,
     processName: body.process_name,
     processDescription: body.process_description,
+    processResources: body.process_resources ? JSON.stringify(body.process_resources) : undefined,
     estimatedMinutes: body.estimated_minutes,
     workstationType: body.workstation_type,
     remark: body.remark,
@@ -262,6 +355,9 @@ export function mapPart(row: Row): WorkCardPart {
     quantity: num(row.quantity) ?? 1,
     status: (text(row.status) ?? 'pending') as WorkCardPart['status'],
     disposal_result: text(row.disposalResult) as WorkCardPart['disposal_result'],
+    suggested_disposal: text(row.suggestedDisposal),
+    category: text(row.category),
+    scan_barcode: text(row.scanBarcode),
     remark: text(row.remark),
     created_at: text(row.created_at) ?? text(row.createdAt),
     updated_at: text(row.updated_at) ?? text(row.updatedAt),
@@ -277,6 +373,9 @@ export function toPart(body: Partial<WorkCardPart>): Row {
     quantity: body.quantity,
     status: body.status,
     disposalResult: body.disposal_result,
+    suggestedDisposal: body.suggested_disposal,
+    category: body.category,
+    scanBarcode: body.scan_barcode,
     remark: body.remark,
   });
 }
@@ -331,16 +430,31 @@ export function toInspectionItem(body: Partial<InspectionItem>, creating: boolea
   return compact(row);
 }
 
+const TO_INSPECTION_RESULT: Record<string, string> = {
+  qualified: 'PASS',
+  unqualified: 'FAIL',
+  pending: 'PENDING',
+};
+const FROM_INSPECTION_RESULT: Record<string, string> = {
+  PASS: 'qualified',
+  FAIL: 'unqualified',
+  PENDING: 'pending',
+};
+
 export function mapInspectionRecord(row: Row): InspectionRecord {
+  const rawResult = text(row.result);
   return {
     id: text(row.id),
     work_card_id: text(row.workCardId),
     inspection_item_id: text(row.inspectionItemId),
-    result: text(row.result) as InspectionRecord['result'],
+    result: (rawResult ? FROM_INSPECTION_RESULT[rawResult] ?? rawResult : undefined) as InspectionRecord['result'],
     measured_value: num(row.measuredValue),
+    text_value: text(row.defectDescription) ?? text(row.textValue),
     operator_name: text(row.inspector),
     inspect_time: text(row.inspectedAt),
     photo_object_id: text(row.photoObjectId),
+    image_urls: parseImages(row.imageUrls),
+    is_manual: bool(row.isManual),
     remark: text(row.remark),
     created_at: text(row.created_at) ?? text(row.createdAt),
     updated_at: text(row.updated_at) ?? text(row.updatedAt),
@@ -351,11 +465,14 @@ export function toInspectionRecord(body: Partial<InspectionRecord>, creating: bo
   const row: Row = {
     workCardId: body.work_card_id,
     inspectionItemId: body.inspection_item_id,
-    result: body.result,
+    result: body.result ? TO_INSPECTION_RESULT[body.result] ?? body.result : undefined,
     measuredValue: body.measured_value,
+    defectDescription: body.text_value,
     inspector: body.operator_name,
     inspectedAt: body.inspect_time,
     photoObjectId: body.photo_object_id,
+    imageUrls: body.image_urls && body.image_urls.length > 0 ? { urls: body.image_urls } : undefined,
+    isManual: body.is_manual,
     remark: body.remark,
   };
   if (creating) {
@@ -372,6 +489,8 @@ export function mapTool(row: Row): MeasuringTool {
     tool_code: text(row.bizNo) ?? text(row.serialNo) ?? '',
     tool_name: text(row.name) ?? '',
     tool_model: text(row.model),
+    serial_no: text(row.serialNo),
+    device_type: text(row.deviceType),
     connection_params: parseJson(row.connectionParams),
     status: text(row.status) === 'normal' ? 'online' : text(row.status) === 'fault' ? 'offline' : text(row.status),
     calibration_date: text(row.calibrationDate),
@@ -392,9 +511,10 @@ const TO_TOOL_STATUS: Record<string, string> = {
 export function toTool(body: Partial<MeasuringTool>, creating: boolean): Row {
   const row: Row = {
     bizNo: body.tool_code,
-    serialNo: body.tool_code,
+    serialNo: body.serial_no ?? body.tool_code,
     name: body.tool_name,
     model: body.tool_model,
+    deviceType: body.device_type,
     connectionParams: jsonText(body.connection_params),
     status: body.status ? (TO_TOOL_STATUS[body.status] ?? body.status) : undefined,
     calibrationDate: body.calibration_date,
@@ -460,6 +580,7 @@ export function mapOutsource(row: Row): OutsourceOrder {
     workCardId: text(row.workCardId),
     operator_name: text(row.operatorName),
     outsource_company: text(row.name),
+    outsource_party: text(row.outsourceParty),
     outsource_status: FROM_OUTSOURCE[status] ?? status,
     part_code: text(row.partCode) ?? '',
     part_name: text(row.partName),
@@ -477,6 +598,7 @@ export function toOutsource(body: Partial<OutsourceOrder>, creating: boolean): R
     orderNo: body.order_no,
     workCardId: body.workCardId,
     name: body.outsource_company,
+    outsourceParty: body.outsource_party,
     operatorName: body.operator_name,
     status: body.outsource_status ? (TO_OUTSOURCE[body.outsource_status] ?? body.outsource_status) : undefined,
     partCode: body.part_code,
@@ -502,6 +624,7 @@ export function mapScrap(row: Row): ScrapRecord {
     part_name: text(row.partName),
     quantity: num(row.quantity) ?? 0,
     scrap_reason: text(row.scrapReason),
+    scrap_category: text(row.scrapCategory),
     scrap_time: text(row.scrapTime) ?? '',
     remark: text(row.remark),
     created_at: text(row.created_at) ?? text(row.createdAt),
@@ -517,6 +640,7 @@ export function toScrap(body: Partial<ScrapRecord>): Row {
     partName: body.part_name,
     quantity: body.quantity,
     scrapReason: body.scrap_reason ?? body.remark,
+    scrapCategory: body.scrap_category,
     scrapTime: body.scrap_time,
     remark: body.remark,
   });
@@ -531,6 +655,7 @@ export function mapTx(row: Row): InventoryTransaction {
     part_name: text(row.partName),
     transaction_type: text(row.transactionType) ?? '',
     quantity: num(row.quantity) ?? 0,
+    unit: text(row.unit),
     operator_name: text(row.operatorName),
     transaction_time: text(row.transactionTime) ?? '',
     remark: text(row.remark),
@@ -547,6 +672,7 @@ export function toTx(body: Partial<InventoryTransaction>): Row {
     partName: body.part_name,
     transactionType: body.transaction_type,
     quantity: body.quantity,
+    unit: body.unit,
     operatorName: body.operator_name,
     transactionTime: body.transaction_time,
     remark: body.remark,
@@ -581,6 +707,9 @@ export function toCall(body: Partial<NotificationLog>): Row {
     callerName: body.caller_name,
     isResponded: body.is_responded,
     status: body.status,
+    acceptedBy: body.accepted_by,
+    acceptedAt: body.accepted_at,
+    completedAt: body.completed_at,
     remark: body.remark,
   });
 }

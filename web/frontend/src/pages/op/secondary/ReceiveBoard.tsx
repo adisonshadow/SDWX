@@ -119,6 +119,25 @@ export default function ReceiveBoard({ cardId }: { cardId: string }) {
   const [largeStep, setLargeStep] = useState(0);
   const [smallWarehouseDone, setSmallWarehouseDone] = useState(false);
 
+  /** 以 BFF/EADAF 的库存为准刷新（出入库后调用，避免本地乐观更新与后端不一致） */
+  const refreshStocks = async () => {
+    try {
+      const inventory = await fetchInventory();
+      setStocks(
+        (inventory.stock_items ?? []).map((item) => ({
+          key: item.id ?? `${item.stock_id}-${item.part_code}`,
+          part_code: item.part_code,
+          part_name: item.part_name ?? item.part_code,
+          quantity: item.quantity,
+          stock_type: item.stock_type ?? 'staging',
+          barcode: item.part_code,
+        })),
+      );
+    } catch (e) {
+      message.warning(`库存刷新失败：${(e as Error).message}`);
+    }
+  };
+
   useEffect(() => {
     let alive = true;
     Promise.all([
@@ -176,6 +195,8 @@ export default function ReceiveBoard({ cardId }: { cardId: string }) {
       card_id: cardId,
       material_code: part_code,
     });
+    // 后端已经更新 LineStockItem，重新拉取而不是继续累加本地数
+    await refreshStocks();
     setTxs((prev) => [
       {
         id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,

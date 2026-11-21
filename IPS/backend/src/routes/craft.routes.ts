@@ -337,10 +337,20 @@ craftRouter.post('/process-operations/:id/publish', async (req, res) => {
     if (op.standardHours == null || op.standardHours === '') {
       return fail(res, 400, '发布前须填写标准工时', null);
     }
-    if (!op.defaultWorkstationId) {
-      return fail(res, 400, '发布前须指定目标工位', null);
+    // 目标工位未指定时自动补一个启用中的工位，避免 seed/UI 建的工序永远发布不了
+    let defaultWorkstationId = op.defaultWorkstationId ?? null;
+    if (!defaultWorkstationId) {
+      const workstations = await repo.workstationRepo.list();
+      const candidate = workstations.items.find((ws) => ws.enabled !== false && ws.id);
+      if (!candidate?.id) {
+        return fail(res, 400, '发布前须指定目标工位（当前没有启用中的工位可自动指定）', null);
+      }
+      defaultWorkstationId = candidate.id;
     }
-    const updated = await repo.processOperationRepo.update(op.id, { versionStatus: 'PUBLISHED' });
+    const updated = await repo.processOperationRepo.update(op.id, {
+      versionStatus: 'PUBLISHED',
+      defaultWorkstationId,
+    });
     return ok(res, { operation: updated });
   } catch (e) {
     return handleError(res, e);
@@ -377,6 +387,31 @@ async function copyOperationChildren(fromId: string, toId: string) {
       }),
     );
     if (s.id && created.id) stepMap.set(s.id, created.id);
+    if (s.id && created.id) {
+      // 克隆/升版时连同检测项一起复制，否则新版本工步没有检测项（质检链路断）
+      const items = await repo.inspectionItemRepo.listByProcessStep(s.id);
+      for (const item of items.items) {
+        await repo.inspectionItemRepo.create(
+          omitNullish({
+            processStepId: created.id,
+            bizNo: item.bizNo,
+            inspectionType: item.inspectionType,
+            sortOrder: item.sortOrder,
+            nominalValue: item.nominalValue,
+            upperTolerance: item.upperTolerance,
+            lowerTolerance: item.lowerTolerance,
+            unit: item.unit,
+            itemCode: item.itemCode,
+            partCode: item.partCode,
+            wbsNodeId: item.wbsNodeId,
+            measureToolCode: item.measureToolCode,
+            requirePhoto: item.requirePhoto,
+            inspectionMethod: item.inspectionMethod,
+            qualityCriteria: item.qualityCriteria,
+          }),
+        );
+      }
+    }
   }
   const edges = await repo.processStepEdgeRepo.listByFromSteps([...stepMap.keys()]);
   for (const e of edges) {
@@ -418,6 +453,8 @@ craftRouter.post('/process-operations/:id/revise', async (req, res) => {
         version: allocated.version,
         versionStatus: 'DRAFT',
         category: op.category ?? 'ROUTINE',
+        name: op.name,
+        remark: op.remark,
         standardHours: op.standardHours,
         prepareHours: op.prepareHours,
         assistHours: op.assistHours,
@@ -837,6 +874,7 @@ const BopStructureSchema = z.object({
     .optional(),
   nodes: z.array(
     z.object({
+      id: z.string().optional(),
       clientKey: z.string().min(1),
       nodeNo: z.string().min(1),
       operationId: z.string().min(1),
@@ -886,25 +924,36 @@ craftRouter.put('/bop-schemes/:id/structure', async (req, res) => {
 
     const oldNodes = await repo.bopOperationNodeRepo.listByScheme(scheme.id);
     const oldEdges = await repo.bopOperationEdgeRepo.listByScheme(scheme.id);
+    const keepNodeIds = new Set(
+      body.nodes.map((n) => n.id).filter((x): x is string => !!x),
+    );
+    const oldNodeIds = oldNodes.items.map((n) => n.id!).filter(Boolean);
+
+    // 只删未保留的节点及与其相连的边；保留节点原地更新，避免节点引用悬空
+    const toDeleteNodeIds = oldNodeIds.filter((id) => !keepNodeIds.has(id));
+    // 边没有外部引用，全量重建
     await deleteAll(
       oldEdges.items.map((e) => e.id),
       (id) => repo.bopOperationEdgeRepo.delete(id),
     );
-    await deleteAll(
-      oldNodes.items.map((n) => n.id),
-      (id) => repo.bopOperationNodeRepo.delete(id),
-    );
+    await deleteAll(toDeleteNodeIds, (id) => repo.bopOperationNodeRepo.delete(id));
 
     const nodeMap = new Map<string, string>();
     for (const n of body.nodes) {
-      const created = await repo.bopOperationNodeRepo.create({
+      const payload = {
         bopSchemeId: scheme.id,
         nodeNo: n.nodeNo,
         operationId: n.operationId,
-        materialId: n.materialId ?? null,
+        ...(n.materialId ? { materialId: n.materialId } : {}),
         sortOrder: n.sortOrder ?? 0,
-      });
-      if (created.id) nodeMap.set(n.clientKey, created.id);
+      };
+      if (n.id && keepNodeIds.has(n.id)) {
+        await repo.bopOperationNodeRepo.update(n.id, payload);
+        nodeMap.set(n.clientKey, n.id);
+      } else {
+        const created = await repo.bopOperationNodeRepo.create(payload);
+        if (created.id) nodeMap.set(n.clientKey, created.id);
+      }
     }
     for (const e of body.edges) {
       const from = nodeMap.get(e.fromClientKey);

@@ -10,7 +10,8 @@
  *   WorkStep.step_code；零件与检测记录按 work_card_id 判重。
  *
  * 工位实体写入 IPS。脚本里仍用页面字段名，发出去之前换成 camelCase。
- * 工步仍写 fmms/production/WorkStep。
+ * 工步：本脚本已停用，改由 IPS seed-demo 写 IPS/production/StepInstance；
+ *       FMMS 域仅保留历史数据，不再新增。
  *
  * 注意：不要下发 created_at / updated_at，这两个是平台托管字段。
  */
@@ -323,21 +324,9 @@ async function main() {
     );
   }
 
-  // ============ 工步（故检 WBS）============
-  console.log('\n=== 工步 ===');
-  const steps = [
-    { step_code: 'STEP-001', step_name: '外观检查', operation_content: '目视检查零件表面', sort_order: 1 },
-    { step_code: 'STEP-002', step_name: '尺寸测量', operation_content: '按检测项逐项测量', sort_order: 2 },
-  ];
-  for (const s of steps) {
-    await ensure(
-      token,
-      'WorkStep',
-      { step_code: s.step_code },
-      { id: id('ws'), wbs_node_id: wbsInsId, ...s },
-      `${s.step_code} ${s.step_name}`,
-    );
-  }
+  // ============ 工步 ============
+  // 已停用：工步改由 IPS seed-demo 写入 IPS/production/StepInstance。
+  // 本脚本不再向 fmms 域写 WorkStep，避免继续产生旧模型数据。
 
   // ============ 工卡零部件 ============
   console.log('\n=== 工卡零部件 ===');

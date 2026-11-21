@@ -53,6 +53,7 @@ import {
   suspendWorkCard,
 } from '@/services/workcards';
 import { useUserStore } from '@/store/useUserStore';
+import { useIpsWebSocket } from '@/hooks/useIpsWebSocket';
 import {
   getApiData,
   getApiErrorMessage,
@@ -118,6 +119,7 @@ export default function WorkCardDetail() {
   const [equipOpts, setEquipOpts] = useState<{ label: string; value: string }[]>([]);
   const [inspLoading, setInspLoading] = useState(false);
   const [inspSaving, setInspSaving] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
   const load = () => {
     if (!id) return;
@@ -126,8 +128,15 @@ export default function WorkCardDetail() {
     getWorkCard(id)
       .then((res) => {
         if (!active) return;
-        if (isApiSuccess(res)) setData(getApiData<WorkCardDetail>(res) ?? {});
+        if (isApiSuccess(res)) {
+          setData(getApiData<WorkCardDetail>(res) ?? {});
+          setLoadError('');
+        } else {
+          setData({});
+          setLoadError(getApiErrorMessage(res, '工卡加载失败：工卡不存在或已被删除'));
+        }
       })
+      .catch((e: Error) => active && setLoadError(`工卡加载失败：${e.message}`))
       .finally(() => active && setLoading(false));
     return () => {
       active = false;
@@ -140,8 +149,20 @@ export default function WorkCardDetail() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  // 多端协同：状态/进度/齐套/零件处置变化时刷新详情（含内嵌副屏看板）
+  useIpsWebSocket((msg) => {
+    if (
+      msg.type === 'workcard.status.changed' ||
+      msg.type === 'workcard.progress' ||
+      msg.type === 'kit.changed' ||
+      msg.type === 'part.status.changed'
+    ) {
+      load();
+    }
+  });
+
   useEffect(() => {
-    void listMeasurementEquipment({ pageSize: 200, status: 'ACTIVE' }).then((res) => {
+    void listMeasurementEquipment({ pageSize: 200, status: 'normal' }).then((res) => {
       const list = parseApiListResponse(res).data || [];
       setEquipOpts(
         list.map((e: any) => ({
@@ -199,11 +220,17 @@ export default function WorkCardDetail() {
       setItemRows(
         items.map((item) => {
           const record = item.id ? byItem.get(item.id) : undefined;
-          const urls = Array.isArray(record?.imageUrls)
-            ? record!.imageUrls.join('\n')
-            : typeof record?.imageUrls === 'string'
-              ? record.imageUrls
-              : '';
+          const rawImages = record?.imageUrls;
+          const imageList = Array.isArray(rawImages)
+            ? rawImages
+            : rawImages && typeof rawImages === 'object'
+              ? Array.isArray((rawImages as { urls?: unknown }).urls)
+                ? ((rawImages as { urls: string[] }).urls)
+                : []
+              : typeof rawImages === 'string'
+                ? [rawImages]
+                : [];
+          const urls = imageList.join('\n');
           const measured =
             record?.measuredValue != null ? Number(record.measuredValue) : undefined;
           return {
@@ -268,7 +295,8 @@ export default function WorkCardDetail() {
           equipmentId: row.equipmentId || null,
           inspector: row.inspector || null,
           inspectedAt: row.inspectedAt ? row.inspectedAt.toISOString() : null,
-          imageUrls: urls,
+          // 实体声明 imageUrls 为 object（不是数组）；统一存 { urls: string[] }
+          imageUrls: { urls },
         };
         const res = row.record?.id
           ? await updateInspectionRecord(row.record.id, body)
@@ -337,6 +365,18 @@ export default function WorkCardDetail() {
       }
     >
       <Spin spinning={loading}>
+        {loadError && (
+          <Alert type="error" showIcon message={loadError} style={{ marginBottom: 16 }} />
+        )}
+        {!loading && !loadError && !card.id && (
+          <Alert
+            type="warning"
+            showIcon
+            message="工卡数据为空"
+            description="请返回工卡列表确认工卡是否存在，或检查 BFF 日志。"
+            style={{ marginBottom: 16 }}
+          />
+        )}
         <Card style={{ marginBottom: 16 }}>
           <ProDescriptions column={3} dataSource={card}>
             <ProDescriptions.Item label="工卡号" dataIndex="workCardNo" />

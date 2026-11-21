@@ -10,8 +10,11 @@ import { Router } from 'express';
 import { authenticate } from '../middleware/auth.js';
 import { eadafClient } from '../eadaf/EADAFClient.js';
 import { resolveEntity } from '../eadaf/entities.js';
+import { ENTITY_SCHEMA_META } from '../eadaf/schemaMeta.js';
+import { opHub } from '../ws/opHub.js';
 import { parsePageParams, toListPayload } from '../lib/paging.js';
 import { ok, fail, handleError } from '../lib/response.js';
+import { WS_EVENTS } from '@ips/shared';
 
 export const crudRouter = Router();
 crudRouter.use(authenticate);
@@ -19,13 +22,50 @@ crudRouter.use(authenticate);
 /** 分页/过滤保留字段（不下发到 EADAF 过滤） */
 const RESERVED_QUERY = new Set(['limit', 'skip', 'page', 'pageSize']);
 
+/** 把 query 字符串转成实体字段类型（布尔是最常见的“筛不出数据”原因） */
+function coerceFilterValue(value: unknown): unknown {
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return value;
+}
+
+/**
+ * 平台不校验枚举/必填（IPS-010）：写 EADAF 前在 BFF 做一层 schema 校验。
+ * 必填只校验创建；枚举在创建/更新都校验（且只校验实际传入的字段）。
+ */
+function validateEntityWrite(
+  routePath: string,
+  body: Record<string, unknown>,
+  creating: boolean,
+): string[] {
+  const meta = ENTITY_SCHEMA_META[routePath];
+  if (!meta) return [];
+  const errors: string[] = [];
+  if (creating) {
+    for (const field of meta.required) {
+      const value = body[field];
+      if (value === undefined || value === null || value === '') {
+        errors.push(`缺少必填字段 ${field}`);
+      }
+    }
+  }
+  for (const [field, allowed] of Object.entries(meta.enums)) {
+    const value = body[field];
+    if (value === undefined || value === null || value === '') continue;
+    if (!allowed.map(String).includes(String(value))) {
+      errors.push(`字段 ${field} 的值 ${String(value)} 不在允许枚举 [${allowed.join(', ')}] 内`);
+    }
+  }
+  return errors;
+}
+
 /** 查询保留参数；其余 query 视为字段级等值过滤 */
 function buildFilter(query: Record<string, unknown>): Record<string, unknown> {
   const filter: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(query)) {
     if (RESERVED_QUERY.has(k)) continue;
     if (v === undefined || v === null || v === '') continue;
-    filter[k] = v;
+    filter[k] = coerceFilterValue(v);
   }
   return filter;
 }
@@ -62,7 +102,14 @@ crudRouter.post('/:module/:entity', async (req, res) => {
     const meta = resolveEntity(req.params.module, req.params.entity);
     if (!meta) return fail(res, 404, `未知实体: ${req.params.module}/${req.params.entity}`, null);
 
-    const item = await eadafClient.create(meta.routePath, req.body as Record<string, unknown>);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const errors = validateEntityWrite(meta.routePath, body, true);
+    if (errors.length > 0) return fail(res, 400, `数据校验失败：${errors.join('；')}`, null);
+    const item = await eadafClient.create(meta.routePath, body);
+    // 预警新增后实时推送，引擎监控/工作台无需轮询（配合前端 ALERT 事件订阅）
+    if (meta.module === 'monitor' && meta.entity === 'AlertRecord') {
+      opHub.broadcastAll({ type: WS_EVENTS.ALERT, payload: item });
+    }
     return ok(res, item);
   } catch (e) {
     return handleError(res, e);
@@ -75,7 +122,10 @@ crudRouter.patch('/:module/:entity/:id', async (req, res) => {
     const meta = resolveEntity(req.params.module, req.params.entity);
     if (!meta) return fail(res, 404, `未知实体: ${req.params.module}/${req.params.entity}`, null);
 
-    const item = await eadafClient.update(meta.routePath, req.params.id, req.body as Record<string, unknown>);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const errors = validateEntityWrite(meta.routePath, body, false);
+    if (errors.length > 0) return fail(res, 400, `数据校验失败：${errors.join('；')}`, null);
+    const item = await eadafClient.update(meta.routePath, req.params.id, body);
     return ok(res, item);
   } catch (e) {
     return handleError(res, e);

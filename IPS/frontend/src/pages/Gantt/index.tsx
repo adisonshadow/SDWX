@@ -326,7 +326,7 @@ export default function GanttPage() {
           {!selectedIds.length ? (
             <Empty description="请先选择令号" />
           ) : bars.length === 0 && !loading ? (
-            <Empty description="所选令号暂无计划时段（需工卡 plannedDate 或排产任务）" />
+            <Empty description="所选令号暂无已排产工卡：请先投产/生效工卡，或为工卡设置计划时段" />
           ) : (
             <div className="gantt-wrap">
               <div className="gantt-left">

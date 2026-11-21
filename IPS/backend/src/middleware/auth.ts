@@ -32,12 +32,9 @@ export function verifyUserToken(token: string): SsoUserInfo | null {
     const decoded = jwt.verify(token, config.sso.jwtSalt) as SsoUserInfo;
     return decoded;
   } catch {
-    try {
-      const decoded = jwt.decode(token) as SsoUserInfo | null;
-      return decoded;
-    } catch {
-      return null;
-    }
+    // 验签失败就是未认证。不要 decode 后放行：EADAF 登出会撤销会话，
+    // 本地再接受“未验签”的令牌会让单点登出失效，也等于允许伪造令牌。
+    return null;
   }
 }
 

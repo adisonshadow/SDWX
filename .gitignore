@@ -53,3 +53,6 @@ coverage/
 .cache/
 .turbo/
 .vite/
+
+# local scratch
+.tmp/

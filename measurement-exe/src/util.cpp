@@ -1,6 +1,5 @@
 #include "util.h"
 
-#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
 #include <cstdio>
@@ -95,4 +94,57 @@ std::string joinPath(const std::string& dir, const std::string& name) {
   char last = dir.back();
   if (last == '\\' || last == '/') return dir + name;
   return dir + "\\" + name;
+}
+
+bool ensureDirectoryExists(const std::string& path) {
+  if (path.empty()) return false;
+  std::wstring wide = utf8ToWide(path);
+  for (size_t i = 0; i < wide.size(); ++i) {
+    if (wide[i] != L'\\' && wide[i] != L'/') continue;
+    std::wstring part = wide.substr(0, i);
+    if (part.size() > 2) CreateDirectoryW(part.c_str(), nullptr);
+  }
+  if (!CreateDirectoryW(wide.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
+  DWORD attr = GetFileAttributesW(wide.c_str());
+  return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+std::string readFileBase64(const std::string& path) {
+  std::wstring wpath = utf8ToWide(path);
+  std::ifstream in(wpath.c_str(), std::ios::binary);
+  if (!in) return "";
+  std::ostringstream ss;
+  ss << in.rdbuf();
+  std::string data = ss.str();
+  if (data.empty()) return "";
+  static const char* kChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve((data.size() + 2) / 3 * 4);
+  size_t i = 0;
+  while (i + 2 < data.size()) {
+    unsigned int chunk = (static_cast<unsigned char>(data[i]) << 16) |
+                         (static_cast<unsigned char>(data[i + 1]) << 8) |
+                         static_cast<unsigned char>(data[i + 2]);
+    out.push_back(kChars[(chunk >> 18) & 0x3F]);
+    out.push_back(kChars[(chunk >> 12) & 0x3F]);
+    out.push_back(kChars[(chunk >> 6) & 0x3F]);
+    out.push_back(kChars[chunk & 0x3F]);
+    i += 3;
+  }
+  size_t rest = data.size() - i;
+  if (rest == 1) {
+    unsigned int chunk = static_cast<unsigned char>(data[i]) << 16;
+    out.push_back(kChars[(chunk >> 18) & 0x3F]);
+    out.push_back(kChars[(chunk >> 12) & 0x3F]);
+    out.push_back('=');
+    out.push_back('=');
+  } else if (rest == 2) {
+    unsigned int chunk = (static_cast<unsigned char>(data[i]) << 16) |
+                         (static_cast<unsigned char>(data[i + 1]) << 8);
+    out.push_back(kChars[(chunk >> 18) & 0x3F]);
+    out.push_back(kChars[(chunk >> 12) & 0x3F]);
+    out.push_back(kChars[(chunk >> 6) & 0x3F]);
+    out.push_back('=');
+  }
+  return out;
 }

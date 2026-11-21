@@ -225,7 +225,7 @@ export default function OPMoreModal({
                 disabled={!ctx.requestRegister}
               >
                 <ToolOutlined />
-                <span>设备注册</span>
+                <span>测量设备管理</span>
               </button>
               <button type="button" className="op-more-item" onClick={() => setView('station')}>
                 <SwapOutlined />

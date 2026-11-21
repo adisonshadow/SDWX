@@ -87,10 +87,36 @@ export const INSPECTION_TYPE_OPTIONS = toOptions(InspectionTypeEnum);
 export const INSPECTION_TYPE_VALUE_ENUM = toValueEnum(InspectionTypeEnum);
 export const MEASUREMENT_EQUIPMENT_STATUS_OPTIONS = toOptions(MeasurementEquipmentStatusEnum);
 export const MEASUREMENT_EQUIPMENT_STATUS_VALUE_ENUM = toValueEnum(MeasurementEquipmentStatusEnum, {
-  ACTIVE: 'Success',
-  IN_CALIBRATION: 'Warning',
-  DISABLED: 'Default',
+  normal: 'Success',
+  pending_calibration: 'Warning',
+  fault: 'Error',
 });
+
+/** 测量设备对应的 measurement-exe 设备类型；当前 exe 尚未实现数字千分尺，故不提供该选项 */
+export const MEASUREMENT_DEVICE_TYPE_OPTIONS = [
+  { value: 'handheld_cmm', label: '手持式三坐标 (handheld_cmm)' },
+  { value: 'deflection_gauge', label: '挠度测量仪 (deflection_gauge)' },
+  { value: 'camera', label: '拍照相机 (camera)' },
+  { value: 'endoscope', label: '内窥镜 (endoscope)' },
+  { value: 'barcode', label: '条码扫描枪 (barcode)' },
+];
+export const MEASUREMENT_DEVICE_TYPE_LABELS: Record<string, string> = Object.fromEntries(
+  MEASUREMENT_DEVICE_TYPE_OPTIONS.map((o) => [o.value, o.label]),
+);
+
+/** 产线区域/区站：描述一条产线被划分成哪些区域（分拣、故检、修理、收发…） */
+export const LINE_ZONE_OPTIONS = [
+  { value: 'DISASSEMBLY', label: '分解区' },
+  { value: 'SORTING', label: '分拣区' },
+  { value: 'INSPECTION', label: '故检区' },
+  { value: 'REPAIR', label: '修理区' },
+  { value: 'RECEIVE_SEND', label: '收发区' },
+  { value: 'WASH', label: '清洗区' },
+  { value: 'ASSEMBLY', label: '装配区' },
+  { value: 'TEST', label: '试验区' },
+  { value: 'STORAGE', label: '仓储/交接区' },
+  { value: 'EXCEPTION', label: '异常处理区' },
+];
 export const OPERATION_CATEGORY_OPTIONS = toOptions(OperationCategoryEnum);
 export const WBS_NODE_TYPE_OPTIONS = toOptions(WbsNodeTypeEnum);
 

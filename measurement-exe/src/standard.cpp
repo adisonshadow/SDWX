@@ -19,7 +19,7 @@ std::vector<FieldLabel> g_requirementFields;
 std::string g_revision;
 
 bool knownType(const std::string& valueType) {
-  return valueType == "number" || valueType == "string" || valueType == "boolean" || valueType == "image";
+  return valueType == "number" || valueType == "string" || valueType == "boolean" || valueType == "image" || valueType == "file";
 }
 
 std::string formatNumber(double value, bool showPlus) {
@@ -170,6 +170,11 @@ bool loadStandardParams(const std::string& path, std::string& error) {
           return false;
         }
         param.unit = paramJson["unit"].get<std::string>();
+      }
+      param.optional = paramJson.contains("optional") && paramJson["optional"].is_boolean() && paramJson["optional"].get<bool>();
+      if (paramJson.contains("default") && !paramJson["default"].is_null()) {
+        param.hasDefault = true;
+        param.defaultValue = paramJson["default"];
       }
       if (paramJson.contains("description") && paramJson["description"].is_string()) {
         param.description = paramJson["description"].get<std::string>();

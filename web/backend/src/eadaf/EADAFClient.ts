@@ -261,19 +261,20 @@ export class EADAFClient {
   // ============ 文件存储 ============
 
   /** 上传文件 — multipart，返回 objectId */
-  async uploadObject(file: Buffer, filename: string, bucketId?: string): Promise<string> {
+  async uploadObject(file: Buffer, filename: string, bucketCode?: string): Promise<string> {
     const token = await this.getToken();
     const form = new FormData();
-    if (bucketId) form.append('bucketId', bucketId);
+    const code = bucketCode || config.eadaf.storageBucket;
+    if (code) form.append('bucketCode', code);
     form.append('file', new Blob([file]), filename);
     const res = await fetch(`${config.eadaf.apiBaseUrl}/api/v1/storage/objects/upload`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
       body: form,
     });
-    const json = (await res.json()) as EadafEnvelope<{ object_id?: string; id?: string }>;
+    const json = (await res.json()) as EadafEnvelope<{ objectId?: string; object_id?: string; id?: string }>;
     if (!res.ok) throw new EadafError(json.message ?? '上传失败', res.status, json.code);
-    return json.data.object_id ?? json.data.id ?? '';
+    return json.data.objectId ?? json.data.object_id ?? json.data.id ?? '';
   }
 
   /** 下载文件 — 返回 Readable 流（通过 Response.body） */

@@ -2,7 +2,7 @@
  * MainScreen — 主屏
  *
  * 顶部 header 由 OPHeaderProvider 统一渲染。
- * 主体：根据状态渲染 工位选择 / 工卡列表 / 工卡详情 / 设备注册
+ * 主体：根据状态渲染 工位选择 / 工卡列表 / 工卡详情 / 测量设备管理
  */
 import { useEffect, useState } from 'react';
 import { useOpContext } from './OPContext';

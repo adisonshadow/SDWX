@@ -1,5 +1,5 @@
 {
-  "version": "2026-10-10",
+  "version": "2026-11-21",
   "contextFields": [
     { "key": "bizObject", "label": "测量对象" },
     { "key": "bizRef", "label": "业务引用" },
@@ -18,9 +18,9 @@
       "deviceType": "endoscope",
       "name": "内窥镜",
       "params": [
-        { "code": "observation", "name": "观测结论", "valueType": "string", "unit": null, "description": "对可见表面的总体结论，如腐蚀、裂纹、剥落、无异常" },
-        { "code": "defect_location", "name": "缺陷位置", "valueType": "string", "unit": null, "description": "缺陷所在位置，如轴向距离、周向或时钟方位" },
-        { "code": "snapshot", "name": "内窥图像", "valueType": "image", "unit": null, "description": "确认后的截图。一张或多张都放在 value 数组里" }
+        { "code": "snapshot", "name": "拍摄图片", "valueType": "image", "unit": null, "description": "一次测量的全部照片。一张或多张都放在 value 数组里" },
+        { "code": "report", "name": "报告", "valueType": "file", "unit": null, "optional": true, "description": "设备测量时生成的 docx 报告。设备没有生成报告时不填，提交时该项为 null" },
+        { "code": "qualified", "name": "是否合格", "valueType": "boolean", "unit": null, "default": true, "description": "由操作人员判定合格或不合格；任务到达时默认合格" }
       ]
     },
     {
@@ -47,9 +47,14 @@
       "deviceType": "camera",
       "name": "拍照相机",
       "params": [
-        { "code": "overview", "name": "全貌照片", "valueType": "image", "unit": null, "description": "零件整体外观。可多张" },
-        { "code": "detail", "name": "局部照片", "valueType": "image", "unit": null, "description": "缺陷或测量部位特写。可多张" },
-        { "code": "remark", "name": "拍摄说明", "valueType": "string", "unit": null, "description": "拍摄部位、光线或现场备注" }
+        { "code": "photo", "name": "照片", "valueType": "image", "unit": null, "description": "拍摄的照片，可多张；每张可带一段描述" }
+      ]
+    },
+    {
+      "deviceType": "barcode",
+      "name": "条码扫描枪",
+      "params": [
+        { "code": "barcode", "name": "条码", "valueType": "string", "unit": null, "description": "用条码扫描枪扫描后自动写入" }
       ]
     },
     {

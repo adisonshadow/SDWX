@@ -37,7 +37,7 @@ import {
 } from '@/constants/enums';
 import { usePatchSearchParams } from '@/hooks/useUrlQueryState';
 import { crudList, crudUpdate } from '@/services/crud';
-import { listWorkHourMedians } from '@/services/monitor';
+import { getWorkHourMedian } from '@/services/monitor';
 import { getWbsTree, postponeWbsNodes } from '@/services/wbs';
 import { listWorkCards } from '@/services/workcards';
 import { listWorkstations } from '@/services/workstation';
@@ -324,10 +324,13 @@ export default function WbsPage() {
     setMedianHours(null);
     setHourModalOpen(true);
     try {
-      const res = await listWorkHourMedians();
-      const items = parseApiListResponse<{ medianHours?: string | number }>(res).items;
-      if (items[0]?.medianHours != null) {
-        setMedianHours(Number(items[0].medianHours));
+      const res = await getWorkHourMedian(activeCard.id);
+      const data = getApiData<{ medianHours?: number | null }>(res);
+      if (data?.medianHours != null) {
+        setMedianHours(Number(data.medianHours));
+      } else {
+        setMedianHours(null);
+        message.info('该工卡对应工序暂无历史中位数，可继续用标准工时');
       }
     } catch {
       // ignore
@@ -623,7 +626,13 @@ export default function WbsPage() {
         ) : (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="非工卡任务节点，或尚未关联工序实例"
+            description={
+              activeNode?.workCardTaskId || activeNode?.operationInstanceId
+                ? '该节点已关联工卡任务/工序实例，但未找到对应工卡（检查工卡 wbsNodeId 是否回写）'
+                : activeNode && ['ROOT', 'PHASE'].includes(activeNode.nodeType ?? '')
+                  ? '汇总节点不直接关联工卡，请选择下级任务节点'
+                  : '该任务节点尚未关联工序实例或工卡'
+            }
           />
         )}
       </Drawer>

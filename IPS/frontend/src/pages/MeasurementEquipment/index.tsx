@@ -15,7 +15,7 @@ import {
   TableActionButton,
 } from '@/components/TableActions';
 import { DEFAULT_PRO_TABLE_OPTIONS } from '@/constants/proTable';
-import { MEASUREMENT_EQUIPMENT_STATUS_OPTIONS } from '@/constants/enums';
+import { MEASUREMENT_EQUIPMENT_STATUS_OPTIONS, MEASUREMENT_DEVICE_TYPE_OPTIONS } from '@/constants/enums';
 import { useProTableSearchCollapse } from '@/hooks/useProTableSearchCollapse';
 import {
   createMeasurementEquipment,
@@ -38,7 +38,7 @@ export default function MeasurementEquipmentPage() {
   const openCreate = () => {
     setEditing(null);
     form.resetFields();
-    form.setFieldsValue({ status: 'ACTIVE', calibrationCycle: 365 });
+    form.setFieldsValue({ status: 'normal', calibrationCycle: 365 });
     setModalOpen(true);
   };
 
@@ -48,7 +48,8 @@ export default function MeasurementEquipmentPage() {
       name: record.name,
       model: record.model,
       serialNo: record.serialNo,
-      status: record.status || 'ACTIVE',
+      deviceType: record.deviceType ?? undefined,
+      status: record.status || 'normal',
       calibrationDate: record.calibrationDate ? dayjs(record.calibrationDate) : undefined,
       calibrationCycle:
         record.calibrationCycle != null ? Number(record.calibrationCycle) : undefined,
@@ -65,6 +66,7 @@ export default function MeasurementEquipmentPage() {
         name: values.name,
         model: values.model ?? null,
         serialNo: values.serialNo ?? null,
+        deviceType: values.deviceType ?? null,
         status: values.status,
         calibrationDate: values.calibrationDate
           ? values.calibrationDate.toISOString()
@@ -111,9 +113,10 @@ export default function MeasurementEquipmentPage() {
         actionRef={actionRef}
         rowKey="id"
         headerTitle="测量设备"
+        defaultPageSize={20}
         scroll={{ x: 'max-content' }}
         search={search}
-        urlFilterKeys={['bizNo', 'name', 'serialNo', 'status']}
+        urlFilterKeys={['bizNo', 'name', 'serialNo', 'deviceType', 'status']}
         options={DEFAULT_PRO_TABLE_OPTIONS}
         columns={[
           ...measurementEquipmentColumns,
@@ -142,6 +145,7 @@ export default function MeasurementEquipmentPage() {
             bizNo: params.bizNo,
             name: params.name,
             serialNo: params.serialNo,
+            deviceType: params.deviceType,
             status: params.status,
             page: params.current,
             pageSize: params.pageSize,
@@ -183,6 +187,17 @@ export default function MeasurementEquipmentPage() {
           </Form.Item>
           <Form.Item name="serialNo" label="设备编号">
             <Input placeholder="资产/出厂编号" />
+          </Form.Item>
+          <Form.Item
+            name="deviceType"
+            label="适配程序设备类型"
+            tooltip="对应 measurement-exe 的设备类型；未配置表示该设备暂不支持工位端下发测量，工位端不显示去测量图标"
+          >
+            <Select
+              options={MEASUREMENT_DEVICE_TYPE_OPTIONS}
+              allowClear
+              placeholder="未接入（工位端不显示去测量）"
+            />
           </Form.Item>
           <Form.Item
             name="status"
