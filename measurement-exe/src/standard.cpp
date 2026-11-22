@@ -50,7 +50,8 @@ std::string scalarText(const nlohmann::json& value, bool showPlus, const std::st
   return value.dump(-1, ' ', false);
 }
 
-std::vector<DisplayField> listFields(const nlohmann::json& object, const std::vector<FieldLabel>& fields, const std::string& unit) {
+std::vector<DisplayField> listFields(const nlohmann::json& object, const std::vector<FieldLabel>& fields,
+                                     const std::string& unit, bool includeUnknown) {
   std::vector<DisplayField> parts;
   if (!object.is_object()) return parts;
   std::unordered_set<std::string> used;
@@ -59,6 +60,7 @@ std::vector<DisplayField> listFields(const nlohmann::json& object, const std::ve
     parts.push_back({field.label, scalarText(object[field.key], field.signedValue, unit)});
     used.insert(field.key);
   }
+  if (!includeUnknown) return parts;
   for (auto it = object.begin(); it != object.end(); ++it) {
     if (used.count(it.key())) continue;
     if (it.value().is_null()) continue;
@@ -214,12 +216,14 @@ const ParamDef* findParam(const DeviceDef& device, const std::string& code) {
 
 std::vector<DisplayField> listContextFields(const nlohmann::json& context) {
   if (!context.is_object() || context.empty()) return {};
-  return listFields(context, g_contextFields, "");
+  // 测量目标只展示 standard-params.json 里列出的业务字段；
+  // workCardId、stationCode、workstationCode 等技术字段即使传给面板也不显示。
+  return listFields(context, g_contextFields, "", false);
 }
 
 std::vector<DisplayField> listRequirementFields(const nlohmann::json& requirement, const std::string& unit) {
   if (!requirement.is_object() || requirement.empty()) return {};
-  return listFields(requirement, g_requirementFields, unit);
+  return listFields(requirement, g_requirementFields, unit, true);
 }
 
 std::string formatContextText(const nlohmann::json& context) {

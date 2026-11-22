@@ -1,7 +1,6 @@
 #include "deflection.h"
 
 #include "http_result.h"
-#include "standard.h"
 #include "util.h"
 
 #include <winsock2.h>
@@ -10,19 +9,25 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <vector>
 
 namespace {
 
-constexpr size_t kMaxRegisters = 125;
-constexpr size_t kMaxHistory = 200;
+constexpr int kSummaryStart = 256;
+constexpr int kSummaryCount = 32;
+constexpr int kCurrentStart = 288;
+constexpr int kRecordWords = 112;
+constexpr int kHistoryBase = 400;
+constexpr int kMaxHistoryRecords = 20;
+constexpr size_t kMaxHistoryLog = 200;
+constexpr uint32_t kCompleteSevenPoints = 0x7F;
 
 std::string trimText(const std::string& text) {
   size_t begin = 0;
@@ -32,36 +37,27 @@ std::string trimText(const std::string& text) {
   return text.substr(begin, end - begin);
 }
 
-int typeRegisters(const std::string& type) {
-  if (type == "int16" || type == "uint16") return 1;
-  if (type == "int32" || type == "uint32" || type == "float32") return 2;
-  return 0;
+uint32_t word32(const std::vector<uint16_t>& registers, size_t offset) {
+  return (static_cast<uint32_t>(registers[offset]) << 16) | registers[offset + 1];
 }
 
-bool parseUnsigned(const std::string& text, int& out) {
-  std::string trimmed = trimText(text);
-  if (trimmed.empty()) return false;
-  char* end = nullptr;
-  long value = std::strtol(trimmed.c_str(), &end, 0);  // 支持十进制和 0x 十六进制
-  if (end == trimmed.c_str() || *end != '\0') return false;
-  if (value < 0) return false;
-  out = static_cast<int>(value);
-  return true;
+int32_t signed32(const std::vector<uint16_t>& registers, size_t offset) {
+  return static_cast<int32_t>(word32(registers, offset));
 }
 
-std::string hexText(const unsigned char* data, size_t size) {
-  static const char* kDigits = "0123456789ABCDEF";
-  std::string out;
-  out.reserve(size * 3);
-  for (size_t i = 0; i < size; ++i) {
-    if (i) out.push_back(' ');
-    out.push_back(kDigits[(data[i] >> 4) & 0x0F]);
-    out.push_back(kDigits[data[i] & 0x0F]);
+std::string asciiField(const std::vector<uint16_t>& registers, size_t offset, size_t words) {
+  std::string text;
+  for (size_t i = 0; i < words; ++i) {
+    uint16_t word = registers[offset + i];
+    char high = static_cast<char>((word >> 8) & 0xFF);
+    char low = static_cast<char>(word & 0xFF);
+    if (high == '\0') return text;
+    text.push_back(high);
+    if (low == '\0') return text;
+    text.push_back(low);
   }
-  return out;
+  return text;
 }
-
-std::string hexText(const std::vector<unsigned char>& data) { return hexText(data.data(), data.size()); }
 
 std::string formatNumber(double value) {
   char buffer[64];
@@ -69,13 +65,55 @@ std::string formatNumber(double value) {
   return buffer;
 }
 
-std::string registerListText(const std::vector<uint16_t>& registers) {
-  std::string text;
-  for (size_t i = 0; i < registers.size(); ++i) {
-    if (i) text += " ";
-    text += std::to_string(registers[i]);
+std::string formatMm(double value) {
+  char buffer[64];
+  std::snprintf(buffer, sizeof(buffer), "%.3f", value);
+  return buffer;
+}
+
+std::string formatSecondsSince2000(uint32_t seconds, bool valid) {
+  if (!valid) return "";
+  std::tm base{};
+  base.tm_year = 100;  // 2000
+  base.tm_mon = 0;
+  base.tm_mday = 1;
+  std::time_t start = std::mktime(&base);
+  if (start == static_cast<std::time_t>(-1)) return "";
+  std::time_t moment = start + static_cast<std::time_t>(seconds);
+  std::tm local{};
+  if (localtime_s(&local, &moment) != 0) return "";
+  char buffer[40];
+  std::snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d", local.tm_year + 1900, local.tm_mon + 1,
+                local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec);
+  return buffer;
+}
+
+const char* resultText(int value) {
+  if (value == 1) return "PASS";
+  if (value == 2) return "FAIL";
+  return "未判";
+}
+
+const char* statusTextOf(int status) {
+  switch (status) {
+    case 0: return "无记录";
+    case 1: return "进行中";
+    case 2: return "正常封存";
+    case 3: return "异常保留";
+    default: return "未知";
   }
-  return text;
+}
+
+std::string hexText(const std::vector<unsigned char>& data) {
+  static const char* kDigits = "0123456789ABCDEF";
+  std::string out;
+  out.reserve(data.size() * 3);
+  for (size_t i = 0; i < data.size(); ++i) {
+    if (i) out.push_back(' ');
+    out.push_back(kDigits[(data[i] >> 4) & 0x0F]);
+    out.push_back(kDigits[data[i] & 0x0F]);
+  }
+  return out;
 }
 
 bool waitReadable(SOCKET socketHandle, int timeoutMs) {
@@ -159,75 +197,9 @@ bool recvAll(SOCKET socketHandle, unsigned char* data, size_t size, int timeoutM
   return true;
 }
 
-// 按 ABCD / CDAB / BADC / DCBA 重排 32 位的 4 个字节，再按大端解释。
-uint32_t reorder32(const std::vector<uint16_t>& registers, size_t offset, const std::string& byteOrder) {
-  unsigned char b0 = static_cast<unsigned char>(registers[offset] >> 8);
-  unsigned char b1 = static_cast<unsigned char>(registers[offset] & 0xFF);
-  unsigned char b2 = static_cast<unsigned char>(registers[offset + 1] >> 8);
-  unsigned char b3 = static_cast<unsigned char>(registers[offset + 1] & 0xFF);
-  unsigned char o0 = b0;
-  unsigned char o1 = b1;
-  unsigned char o2 = b2;
-  unsigned char o3 = b3;
-  if (byteOrder == "CDAB") {
-    o0 = b2;
-    o1 = b3;
-    o2 = b0;
-    o3 = b1;
-  } else if (byteOrder == "BADC") {
-    o0 = b1;
-    o1 = b0;
-    o2 = b3;
-    o3 = b2;
-  } else if (byteOrder == "DCBA") {
-    o0 = b3;
-    o1 = b2;
-    o2 = b1;
-    o3 = b0;
-  }
-  return (static_cast<uint32_t>(o0) << 24) | (static_cast<uint32_t>(o1) << 16) |
-         (static_cast<uint32_t>(o2) << 8) | static_cast<uint32_t>(o3);
-}
-
-// 解析 "code=0" / "code=2:float32" 这样的映射；类型省略时用 defaultType。
-std::vector<DeflectionService::MappingEntry> parseMappingEntries(const std::string& text,
-                                                                const std::string& defaultType, bool& allValid) {
-  std::vector<DeflectionService::MappingEntry> entries;
-  allValid = true;
-  std::string item;
-  auto flush = [&]() {
-    std::string entry = trimText(item);
-    item.clear();
-    if (entry.empty()) return;
-    size_t equals = entry.find('=');
-    if (equals == std::string::npos) {
-      allValid = false;
-      return;
-    }
-    std::string code = trimText(entry.substr(0, equals));
-    std::string spec = trimText(entry.substr(equals + 1));
-    size_t colon = spec.find(':');
-    std::string type = colon == std::string::npos ? defaultType : trimText(spec.substr(colon + 1));
-    std::string offsetText = colon == std::string::npos ? spec : trimText(spec.substr(0, colon));
-    int offset = 0;
-    if (code.empty() || !parseUnsigned(offsetText, offset) || typeRegisters(type) == 0) {
-      allValid = false;
-      return;
-    }
-    for (const auto& existing : entries) {
-      if (existing.code == code) return;
-    }
-    entries.push_back({code, offset, type});
-  };
-  for (char ch : text) {
-    if (ch == ';' || ch == ',' || ch == '\n' || ch == '\r') {
-      flush();
-    } else {
-      item.push_back(ch);
-    }
-  }
-  flush();
-  return entries;
+void writeWord32(std::vector<uint16_t>& registers, size_t offset, uint32_t value) {
+  registers[offset] = static_cast<uint16_t>((value >> 16) & 0xFFFF);
+  registers[offset + 1] = static_cast<uint16_t>(value & 0xFFFF);
 }
 
 bool validateConfig(const DeflectionConfig& config, std::string& code, std::string& message) {
@@ -241,40 +213,29 @@ bool validateConfig(const DeflectionConfig& config, std::string& code, std::stri
     message = "从站地址必须是 1 到 247";
     return false;
   }
-  if (config.function != 3 && config.function != 4) {
-    code = "DEFLECTION_FUNCTION_INVALID";
-    message = "功能码必须是 3（保持寄存器）或 4（输入寄存器）";
+  if (config.source != "history" && config.source != "current") {
+    code = "DEFLECTION_SOURCE_INVALID";
+    message = "读取内容必须是 history（最新历史）或 current（当前测量）";
     return false;
   }
-  if (config.startRegister < 0 || config.startRegister > 65535) {
-    code = "DEFLECTION_START_RANGE";
-    message = "起始寄存器必须是 0 到 65535";
+  if (config.historyIndex < 1 || config.historyIndex > kMaxHistoryRecords) {
+    code = "DEFLECTION_INDEX_RANGE";
+    message = "历史序号必须是 1 到 20（1 为最新）";
     return false;
   }
-  if (config.registerCount < 1 || config.registerCount > static_cast<int>(kMaxRegisters)) {
-    code = "DEFLECTION_COUNT_RANGE";
-    message = "寄存器数量必须是 1 到 125";
+  if (config.pointIndex < 0 || config.pointIndex > 7) {
+    code = "DEFLECTION_POINT_RANGE";
+    message = "测点必须是 0（全部）到 7";
     return false;
   }
-  if (typeRegisters(config.dataType) == 0) {
-    code = "DEFLECTION_DATA_TYPE_INVALID";
-    message = "数据类型必须是 int16、uint16、int32、uint32 或 float32";
+  if (!(config.spanMm >= 0) || config.spanMm > 100000) {
+    code = "DEFLECTION_SPAN_RANGE";
+    message = "测量跨距必须是 0 到 100000 mm";
     return false;
   }
-  if (config.byteOrder != "ABCD" && config.byteOrder != "CDAB" && config.byteOrder != "BADC" &&
-      config.byteOrder != "DCBA") {
-    code = "DEFLECTION_BYTE_ORDER_INVALID";
-    message = "字节序必须是 ABCD、CDAB、BADC 或 DCBA";
-    return false;
-  }
-  if (!(config.scale > 0) || config.scale > 10000) {
-    code = "DEFLECTION_SCALE_RANGE";
-    message = "单位换算系数必须大于 0 且不超过 10000";
-    return false;
-  }
-  if (config.pollMs < 100 || config.pollMs > 60000) {
+  if (config.pollMs < 200 || config.pollMs > 60000) {
     code = "DEFLECTION_POLL_RANGE";
-    message = "轮询间隔必须是 100 到 60000 毫秒";
+    message = "轮询间隔必须是 200 到 60000 毫秒";
     return false;
   }
   if (config.timeoutMs < 200 || config.timeoutMs > 10000) {
@@ -286,27 +247,6 @@ bool validateConfig(const DeflectionConfig& config, std::string& code, std::stri
     code = "DEFLECTION_HOST_REQUIRED";
     message = "仪表地址不能为空";
     return false;
-  }
-  bool allValid = true;
-  std::vector<DeflectionService::MappingEntry> entries = parseMappingEntries(config.mapping, config.dataType, allValid);
-  if (!allValid) {
-    code = "DEFLECTION_MAPPING_INVALID";
-    message = "字段映射写法是 采集项=寄存器偏移[:类型]，多条用 ; 分开";
-    return false;
-  }
-  const DeviceDef* device = findDevice("deflection_gauge");
-  for (const auto& entry : entries) {
-    if (!device || !findParam(*device, entry.code)) {
-      code = "DEFLECTION_MAPPING_INVALID";
-      message = "字段映射里的采集项不存在：" + entry.code;
-      return false;
-    }
-    int need = typeRegisters(entry.type);
-    if (entry.offset + need > config.registerCount) {
-      code = "DEFLECTION_MAPPING_INVALID";
-      message = "字段映射超出读取范围：" + entry.code;
-      return false;
-    }
   }
   return true;
 }
@@ -338,23 +278,14 @@ void DeflectionService::loadConfig() {
         if (node.contains("host") && node["host"].is_string()) config.host = node["host"].get<std::string>();
         if (node.contains("port") && node["port"].is_number_integer()) config.port = node["port"].get<int>();
         if (node.contains("unitId") && node["unitId"].is_number_integer()) config.unitId = node["unitId"].get<int>();
-        if (node.contains("function") && node["function"].is_number_integer()) {
-          config.function = node["function"].get<int>();
+        if (node.contains("source") && node["source"].is_string()) config.source = node["source"].get<std::string>();
+        if (node.contains("historyIndex") && node["historyIndex"].is_number_integer()) {
+          config.historyIndex = node["historyIndex"].get<int>();
         }
-        if (node.contains("startRegister") && node["startRegister"].is_number_integer()) {
-          config.startRegister = node["startRegister"].get<int>();
+        if (node.contains("pointIndex") && node["pointIndex"].is_number_integer()) {
+          config.pointIndex = node["pointIndex"].get<int>();
         }
-        if (node.contains("registerCount") && node["registerCount"].is_number_integer()) {
-          config.registerCount = node["registerCount"].get<int>();
-        }
-        if (node.contains("dataType") && node["dataType"].is_string()) {
-          config.dataType = node["dataType"].get<std::string>();
-        }
-        if (node.contains("byteOrder") && node["byteOrder"].is_string()) {
-          config.byteOrder = node["byteOrder"].get<std::string>();
-        }
-        if (node.contains("mapping") && node["mapping"].is_string()) config.mapping = node["mapping"].get<std::string>();
-        if (node.contains("scale") && node["scale"].is_number()) config.scale = node["scale"].get<double>();
+        if (node.contains("spanMm") && node["spanMm"].is_number()) config.spanMm = node["spanMm"].get<double>();
         if (node.contains("pollMs") && node["pollMs"].is_number_integer()) config.pollMs = node["pollMs"].get<int>();
         if (node.contains("timeoutMs") && node["timeoutMs"].is_number_integer()) {
           config.timeoutMs = node["timeoutMs"].get<int>();
@@ -381,13 +312,17 @@ void DeflectionService::saveConfigLocked() const {
     }
   }
   root["deflection"] = {
-      {"enabled", config_.enabled},       {"host", config_.host},
-      {"port", config_.port},             {"unitId", config_.unitId},
-      {"function", config_.function},     {"startRegister", config_.startRegister},
-      {"registerCount", config_.registerCount}, {"dataType", config_.dataType},
-      {"byteOrder", config_.byteOrder},   {"mapping", config_.mapping},
-      {"scale", config_.scale},           {"pollMs", config_.pollMs},
-      {"timeoutMs", config_.timeoutMs},   {"autoAttach", config_.autoAttach},
+      {"enabled", config_.enabled},
+      {"host", config_.host},
+      {"port", config_.port},
+      {"unitId", config_.unitId},
+      {"source", config_.source},
+      {"historyIndex", config_.historyIndex},
+      {"pointIndex", config_.pointIndex},
+      {"spanMm", config_.spanMm},
+      {"pollMs", config_.pollMs},
+      {"timeoutMs", config_.timeoutMs},
+      {"autoAttach", config_.autoAttach},
   };
   writeTextFile(joinPath(exeDir_, "config.json"), dumpJson(root));
 }
@@ -410,9 +345,7 @@ DeflectionConfig DeflectionService::config() const {
 bool DeflectionService::applySettings(const DeflectionConfig& input, std::string& code, std::string& message) {
   DeflectionConfig config = input;
   config.host = trimText(config.host);
-  config.mapping = trimText(config.mapping);
-  config.dataType = trimText(config.dataType);
-  config.byteOrder = trimText(config.byteOrder);
+  config.source = trimText(config.source);
   if (!validateConfig(config, code, message)) return false;
   {
     std::lock_guard<std::mutex> lock(mu_);
@@ -514,17 +447,22 @@ void DeflectionService::appendHistory(const std::string& direction, const std::s
   HistoryEntry entry;
   entry.time = nowIso8601();
   entry.direction = direction;
-  entry.text = text.size() > 4000 ? text.substr(0, 4000) : text;
+  entry.text = text.size() > 8000 ? text.substr(0, 8000) : text;
   entry.parsed = parsed;
   entry.ok = ok;
   history_.push_back(std::move(entry));
-  while (history_.size() > kMaxHistory) history_.pop_front();
+  while (history_.size() > kMaxHistoryLog) history_.pop_front();
   lastMessage_ = parsed.empty() ? text : parsed;
 }
 
 void DeflectionService::clearHistory() {
   std::lock_guard<std::mutex> lock(mu_);
   history_.clear();
+}
+
+void DeflectionService::rememberSummaryLocked(const SummaryData& summary) {
+  if (!summary.valid) return;
+  lastSummary_ = summary;
 }
 
 void DeflectionService::runWorker() {
@@ -577,9 +515,9 @@ void DeflectionService::runClient() {
     }
     setConnection(true, endpoint, "");
     while (workerRun_) {
-      std::vector<uint16_t> registers;
-      std::string txHex;
-      std::string rxHex;
+      RecordData record;
+      SummaryData summary;
+      std::string exchange;
       std::string error;
       bool connectionLost = false;
       bool ok = false;
@@ -591,7 +529,7 @@ void DeflectionService::runClient() {
           handle = socket_;
         }
         if (!handle) break;
-        ok = readFrame(handle, config, registers, txHex, rxHex, error, connectionLost);
+        ok = fetchRecord(handle, config, record, summary, exchange, error, connectionLost);
       }
       if (!ok) {
         {
@@ -602,13 +540,13 @@ void DeflectionService::runClient() {
         appendHistory("err", error, "", false);
         notifyUi();
         if (connectionLost || !workerRun_) break;
-        sleepFor(std::max(200, config.pollMs));
+        sleepFor(std::max(500, config.pollMs));
         continue;
       }
       std::string parsed;
       std::string message;
-      bool parsedOk = handleFrame(registers, endpoint, parsed, message);
-      appendHistory("read", "TX " + txHex + "\r\nRX " + rxHex, parsed, parsedOk);
+      emitRecord(record, summary, endpoint, exchange, parsed, message);
+      appendHistory("read", exchange, parsed, true);
       notifyUi();
       sleepFor(config.pollMs);
     }
@@ -623,26 +561,29 @@ void DeflectionService::runClient() {
   }
 }
 
-bool DeflectionService::readFrame(std::uintptr_t socket, const DeflectionConfig& config,
-                                  std::vector<uint16_t>& registers, std::string& txHex, std::string& rxHex,
-                                  std::string& error, bool& connectionLost) {
+bool DeflectionService::readBlock(std::uintptr_t socket, const DeflectionConfig& config, int start, int count,
+                                  std::vector<uint16_t>& registers, std::string& exchange, std::string& error,
+                                  bool& connectionLost) {
   connectionLost = false;
   SOCKET sock = static_cast<SOCKET>(socket);
   registers.clear();
+  if (count < 1 || count > 125) {
+    error = "Modbus 单次读取数量必须是 1 到 125";
+    return false;
+  }
   uint16_t transaction = transactionId_++;
   if (transactionId_ == 0) transactionId_ = 1;
   std::vector<unsigned char> request(12, 0);
   request[0] = static_cast<unsigned char>(transaction >> 8);
   request[1] = static_cast<unsigned char>(transaction & 0xFF);
   request[4] = 0;
-  request[5] = 6;  // unit + function + start(2) + count(2)
+  request[5] = 6;
   request[6] = static_cast<unsigned char>(config.unitId & 0xFF);
-  request[7] = static_cast<unsigned char>(config.function);
-  request[8] = static_cast<unsigned char>((config.startRegister >> 8) & 0xFF);
-  request[9] = static_cast<unsigned char>(config.startRegister & 0xFF);
-  request[10] = static_cast<unsigned char>((config.registerCount >> 8) & 0xFF);
-  request[11] = static_cast<unsigned char>(config.registerCount & 0xFF);
-  txHex = hexText(request);
+  request[7] = 4;  // 厂商协议固定功能码 04
+  request[8] = static_cast<unsigned char>((start >> 8) & 0xFF);
+  request[9] = static_cast<unsigned char>(start & 0xFF);
+  request[10] = static_cast<unsigned char>((count >> 8) & 0xFF);
+  request[11] = static_cast<unsigned char>(count & 0xFF);
   if (send(sock, reinterpret_cast<const char*>(request.data()), static_cast<int>(request.size()), 0) !=
       static_cast<int>(request.size())) {
     error = "发送 Modbus 请求失败";
@@ -667,7 +608,7 @@ bool DeflectionService::readFrame(std::uintptr_t socket, const DeflectionConfig&
   }
   std::vector<unsigned char> response(header, header + sizeof(header));
   response.insert(response.end(), pdu.begin(), pdu.end());
-  rxHex = hexText(response);
+  exchange += "TX " + hexText(request) + "\r\nRX " + hexText(response);
   uint16_t responseTransaction = (static_cast<uint16_t>(header[0]) << 8) | header[1];
   if (responseTransaction != transaction) {
     error = "仪表应答事务号不匹配";
@@ -682,13 +623,13 @@ bool DeflectionService::readFrame(std::uintptr_t socket, const DeflectionConfig&
     return false;
   }
   unsigned char function = pdu[0];
-  if (function == (static_cast<unsigned char>(config.function) | 0x80)) {
+  if (function == static_cast<unsigned char>(0x80 | 4)) {
     unsigned char exception = pdu.size() > 1 ? pdu[1] : 0;
     error = "仪表返回异常码 " + std::to_string(static_cast<int>(exception));
     return false;
   }
-  if (function != static_cast<unsigned char>(config.function)) {
-    error = "仪表应答功能码不匹配";
+  if (function != 4) {
+    error = "仪表应答功能码不是 04";
     return false;
   }
   if (pdu.size() < 2) {
@@ -696,91 +637,146 @@ bool DeflectionService::readFrame(std::uintptr_t socket, const DeflectionConfig&
     return false;
   }
   size_t byteCount = pdu[1];
-  size_t expected = static_cast<size_t>(config.registerCount) * 2;
+  size_t expected = static_cast<size_t>(count) * 2;
   if (byteCount != expected || pdu.size() < 2 + byteCount) {
     error = "仪表应答寄存器数量不符";
     return false;
   }
-  registers.reserve(static_cast<size_t>(config.registerCount));
-  for (int i = 0; i < config.registerCount; ++i) {
+  registers.reserve(static_cast<size_t>(count));
+  for (int i = 0; i < count; ++i) {
     size_t base = 2 + static_cast<size_t>(i) * 2;
     registers.push_back(static_cast<uint16_t>((static_cast<uint16_t>(pdu[base]) << 8) | pdu[base + 1]));
   }
   return true;
 }
 
-bool DeflectionService::parseRegistersLocked(const std::vector<uint16_t>& registers, DeflectionValues& values,
-                                            std::string& parsed) const {
-  bool allValid = true;
-  std::vector<MappingEntry> entries = parseMappingEntries(config_.mapping, config_.dataType, allValid);
-  if (!allValid) {
-    parsed = "字段映射格式不正确";
+bool DeflectionService::parseSummary(const std::vector<uint16_t>& registers, SummaryData& summary,
+                                     std::string& error) const {
+  if (registers.size() < static_cast<size_t>(kSummaryCount)) {
+    error = "摘要区数据不足 32 字";
     return false;
   }
-  if (entries.empty()) {
-    parsed = "未配置字段映射（读取到 " + std::to_string(registers.size()) + " 个寄存器）";
+  summary.valid = false;
+  summary.identifier = registers[0];
+  summary.version = registers[1];
+  summary.multiplier = registers[2];
+  summary.wordsPerRecord = registers[3];
+  summary.capacity = registers[4];
+  summary.historyCount = registers[5];
+  summary.generation = word32(registers, 10);
+  summary.flags = registers[12];
+  uint16_t errorWord = registers[13];
+  summary.currentError = errorWord & 0xFF;
+  summary.historyError = (errorWord >> 8) & 0xFF;
+  summary.newestRecordNo = word32(registers, 18);
+  summary.oldestRecordNo = word32(registers, 20);
+  if (summary.wordsPerRecord != kRecordWords) {
+    error = "仪表每笔字数不是 112（读到 " + std::to_string(summary.wordsPerRecord) + "）";
     return false;
   }
-  double scale = config_.scale > 0 ? config_.scale : 1.0;
-  for (const auto& entry : entries) {
-    int need = typeRegisters(entry.type);
-    if (entry.offset < 0 || static_cast<size_t>(entry.offset) + static_cast<size_t>(need) > registers.size()) {
-      parsed = "寄存器数量不足：" + entry.code;
-      return false;
-    }
-    double value = 0;
-    if (entry.type == "int16") {
-      value = static_cast<int16_t>(registers[static_cast<size_t>(entry.offset)]);
-    } else if (entry.type == "uint16") {
-      value = registers[static_cast<size_t>(entry.offset)];
-    } else {
-      uint32_t raw = reorder32(registers, static_cast<size_t>(entry.offset), config_.byteOrder);
-      if (entry.type == "int32") {
-        value = static_cast<int32_t>(raw);
-      } else if (entry.type == "uint32") {
-        value = raw;
-      } else {
-        float decoded = 0;
-        std::memcpy(&decoded, &raw, sizeof(decoded));
-        value = decoded;
-      }
-    }
-    values[entry.code] = value * scale;
+  if (summary.capacity == 0 || summary.capacity > kMaxHistoryRecords) {
+    error = "仪表历史容量不正确（" + std::to_string(summary.capacity) + "）";
+    return false;
   }
-  parsed.clear();
-  for (const auto& pair : values) {
-    if (!parsed.empty()) parsed += "，";
-    parsed += pair.first + "=" + formatNumber(pair.second);
+  if (summary.historyCount > summary.capacity) {
+    error = "仪表历史数量超过容量";
+    return false;
   }
-  return !values.empty();
+  summary.valid = true;
+  return true;
 }
 
-bool DeflectionService::handleFrame(const std::vector<uint16_t>& registers, const std::string& source,
-                                    std::string& parsed, std::string& message) {
+bool DeflectionService::parseRecord(const std::vector<uint16_t>& registers, RecordData& record,
+                                    std::string& error) const {
+  if (registers.size() < static_cast<size_t>(kRecordWords)) {
+    error = "历史记录数据不足 112 字";
+    return false;
+  }
+  record.valid = false;
+  record.status = registers[0];
+  record.overallResult = registers[1];
+  record.validBits = registers[2];
+  record.timeFlags = registers[3];
+  record.recordNo = word32(registers, 4);
+  record.paramRevision = word32(registers, 6);
+  record.lowerLimit = word32(registers, 8) / 1000.0;
+  record.upperLimit = word32(registers, 10) / 1000.0;
+  uint32_t startSeconds = word32(registers, 12);
+  uint32_t endSeconds = word32(registers, 14);
+  record.startTime = formatSecondsSince2000(startSeconds, (record.timeFlags & 0x01) != 0);
+  record.endTime = formatSecondsSince2000(endSeconds, (record.timeFlags & 0x02) != 0);
+  record.probeFailures = word32(registers, 16);
+  record.generation = word32(registers, 18);
+  record.product = asciiField(registers, 20, 8);
+  record.operatorName = asciiField(registers, 28, 8);
+  for (int i = 0; i < 7; ++i) {
+    PointData& point = record.points[i];
+    point.index = i + 1;
+    point.maxMm = signed32(registers, 36 + static_cast<size_t>(i) * 2) / 1000.0;
+    point.minMm = signed32(registers, 50 + static_cast<size_t>(i) * 2) / 1000.0;
+    point.rangeMm = word32(registers, 64 + static_cast<size_t>(i) * 2) / 1000.0;
+    point.samples = word32(registers, 78 + static_cast<size_t>(i) * 2);
+    point.result = registers[92 + i];
+  }
+  record.firstError = registers[99];
+  record.currentPoint = registers[100];
+  record.saturation = registers[101];
+  record.valid = true;
+  return true;
+}
+
+bool DeflectionService::buildValuesLocked(const RecordData& record, DeflectionValues& values,
+                                          std::string& parsed) const {
+  if (!record.valid) {
+    parsed = "历史记录无效";
+    return false;
+  }
+  if (record.status != 2) {
+    parsed = std::string("历史记录状态是「") + statusTextOf(record.status) + "」，不是正常封存";
+    return false;
+  }
+  uint32_t bits = record.validBits != 0 ? record.validBits : kCompleteSevenPoints;
+  int pointIndex = config_.pointIndex;
+  double deflection = -1e18;
+  double residual = -1e18;
+  int used = 0;
+  for (int i = 0; i < 7; ++i) {
+    if (pointIndex != 0 && pointIndex != i + 1) continue;
+    if ((bits & (1u << i)) == 0) continue;
+    deflection = std::max(deflection, record.points[i].maxMm);
+    residual = std::max(residual, record.points[i].minMm);
+    ++used;
+  }
+  if (used == 0) {
+    parsed = "本笔记录没有有效的七点数据";
+    return false;
+  }
+  values.clear();
+  values["deflection"] = deflection;
+  values["residual_deflection"] = residual;
+  if (config_.spanMm > 0) values["span"] = config_.spanMm;
+  parsed = "记录 " + std::to_string(record.recordNo) + " · " + resultText(record.overallResult) + " · 挠度 " +
+           formatMm(deflection) + " mm · 残余 " + formatMm(residual) + " mm";
+  if (config_.spanMm > 0) parsed += " · 跨距 " + formatMm(config_.spanMm) + " mm";
+  return true;
+}
+
+bool DeflectionService::emitRecord(const RecordData& record, const SummaryData& summary, const std::string& source,
+                                   const std::string& exchange, std::string& parsed, std::string& message) {
   DeflectionValues values;
   bool parsedOk = false;
   {
     std::lock_guard<std::mutex> lock(mu_);
+    lastRecord_ = record;
+    rememberSummaryLocked(summary);
     ++frameCount_;
-    lastRegisters_ = registers;
-    lastRegisterText_ = registerListText(registers);
     lastFrameAt_ = nowIso8601();
-    lastRaw_.clear();
-    for (size_t i = 0; i < registers.size(); ++i) {
-      char buffer[8];
-      std::snprintf(buffer, sizeof(buffer), i ? " %04X" : "%04X", registers[i]);
-      lastRaw_ += buffer;
-    }
-    parsedOk = parseRegistersLocked(registers, values, parsed);
+    lastRecordText_ = std::string("记录 ") + std::to_string(record.recordNo) + " · " +
+                      resultText(record.overallResult) + " · " + statusTextOf(record.status);
+    parsedOk = buildValuesLocked(record, values, parsed);
     if (!parsedOk) {
-      // 还没配字段映射只是提示，不算通信错误。
-      if (parsed.rfind("未配置", 0) == 0) {
-        lastError_.clear();
-      } else {
-        lastError_ = parsed;
-      }
+      lastError_ = parsed;
       lastMessage_ = parsed;
-      message = parsed;
     } else {
       lastValues_ = values;
       hasLast_ = true;
@@ -789,6 +785,7 @@ bool DeflectionService::handleFrame(const std::vector<uint16_t>& registers, cons
   }
   if (!parsedOk) {
     notifyUi();
+    message = parsed;
     return false;
   }
   bool autoAttach = false;
@@ -817,13 +814,112 @@ bool DeflectionService::handleFrame(const std::vector<uint16_t>& registers, cons
   }
   message = attachMessage;
   notifyUi();
+  (void)exchange;
   return true;
 }
 
-bool DeflectionService::injectRegisters(const std::vector<int>& input, std::string& code, std::string& message) {
-  if (input.empty()) {
+bool DeflectionService::readSummary(std::uintptr_t socket, const DeflectionConfig& config, SummaryData& summary,
+                                    std::string& exchange, std::string& error, bool& connectionLost) {
+  std::vector<uint16_t> registers;
+  if (!readBlock(socket, config, kSummaryStart, kSummaryCount, registers, exchange, error, connectionLost)) {
+    return false;
+  }
+  if (!parseSummary(registers, summary, error)) return false;
+  if (summary.historyCount == 0) {
+    error = "仪表还没有历史记录";
+    return false;
+  }
+  if (summary.generation == 0 || (summary.generation % 2) != 0) {
+    error = "历史发布代次无效（" + std::to_string(summary.generation) + "）";
+    return false;
+  }
+  if ((summary.flags & 0x01) != 0) {
+    error = "历史正在更新，请稍后再读";
+    return false;
+  }
+  if ((summary.flags & 0x04) != 0 || summary.historyError != 0) {
+    error = "仪表历史发布错误（" + std::to_string(summary.historyError) + "）";
+    return false;
+  }
+  return true;
+}
+
+bool DeflectionService::readRecordAt(std::uintptr_t socket, const DeflectionConfig& config, uint32_t base,
+                                     std::string& exchange, std::string& error, bool& connectionLost,
+                                     RecordData& record) {
+  std::vector<uint16_t> registers;
+  if (!readBlock(socket, config, static_cast<int>(base), kRecordWords, registers, exchange, error, connectionLost)) {
+    return false;
+  }
+  return parseRecord(registers, record, error);
+}
+
+bool DeflectionService::fetchRecord(std::uintptr_t socket, const DeflectionConfig& config, RecordData& record,
+                                    SummaryData& summary, std::string& exchange, std::string& error,
+                                    bool& connectionLost) {
+  connectionLost = false;
+  if (config.source == "current") {
+    std::vector<uint16_t> registers;
+    if (!readBlock(socket, config, kSummaryStart, kSummaryCount, registers, exchange, error, connectionLost)) {
+      return false;
+    }
+    std::string summaryError;
+    if (!parseSummary(registers, summary, summaryError)) {
+      error = summaryError;
+      return false;
+    }
+    if ((summary.flags & 0x08) != 0 || summary.currentError != 0) {
+      error = "仪表当前测量发布错误（" + std::to_string(summary.currentError) + "）";
+      return false;
+    }
+    if (!readRecordAt(socket, config, kCurrentStart, exchange, error, connectionLost, record)) return false;
+    if (record.status != 2) {
+      error = std::string("当前测量记录状态是「") + statusTextOf(record.status) + "」，还没有正常封存";
+      return false;
+    }
+    return true;
+  }
+
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    exchange.clear();
+    SummaryData first;
+    if (!readSummary(socket, config, first, exchange, error, connectionLost)) return false;
+    if (first.historyCount == 0) {
+      error = "仪表还没有历史记录";
+      return false;
+    }
+    if (config.historyIndex > static_cast<int>(first.historyCount)) {
+      error = "仪表只有 " + std::to_string(first.historyCount) + " 笔历史，没有第 " +
+              std::to_string(config.historyIndex) + " 笔";
+      return false;
+    }
+    uint32_t base = static_cast<uint32_t>(kHistoryBase + kRecordWords * (config.historyIndex - 1));
+    if (!readRecordAt(socket, config, base, exchange, error, connectionLost, record)) return false;
+    if (record.status != 2) {
+      error = std::string("历史记录状态是「") + statusTextOf(record.status) + "」，不是正常封存";
+      return false;
+    }
+    if (record.generation != first.generation) {
+      error = "历史记录代次和摘要不一致，稍后重试";
+      continue;
+    }
+    SummaryData second;
+    if (!readSummary(socket, config, second, exchange, error, connectionLost)) return false;
+    if (second.historyCount != first.historyCount || second.generation != first.generation) {
+      error = "读取期间历史数据有更新，正在重试";
+      continue;
+    }
+    summary = first;
+    return true;
+  }
+  error = "历史数据持续更新，暂时读不到稳定的一笔，请稍后再试";
+  return false;
+}
+
+bool DeflectionService::injectRecord(const std::vector<int>& input, std::string& code, std::string& message) {
+  if (input.size() < static_cast<size_t>(kRecordWords)) {
     code = "DEFLECTION_FRAME_INVALID";
-    message = "寄存器列表为空";
+    message = "历史记录需要 112 个寄存器，收到 " + std::to_string(input.size()) + " 个";
     return false;
   }
   std::vector<uint16_t> registers;
@@ -836,14 +932,127 @@ bool DeflectionService::injectRegisters(const std::vector<int>& input, std::stri
     }
     registers.push_back(static_cast<uint16_t>(value));
   }
+  RecordData record;
+  std::string error;
+  if (!parseRecord(registers, record, error)) {
+    code = "DEFLECTION_FRAME_INVALID";
+    message = error;
+    return false;
+  }
+  SummaryData summary;
+  summary.valid = true;
+  summary.identifier = 4454;
+  summary.version = 0x0100;
+  summary.multiplier = 1000;
+  summary.wordsPerRecord = kRecordWords;
+  summary.capacity = kMaxHistoryRecords;
+  summary.historyCount = 1;
+  summary.generation = record.generation != 0 ? record.generation : 2;
+  summary.newestRecordNo = record.recordNo;
+  summary.oldestRecordNo = record.recordNo;
   std::string parsed;
-  bool parsedOk = handleFrame(registers, "测试寄存器", parsed, message);
-  appendHistory("info", "测试寄存器：" + registerListText(registers), parsed, parsedOk);
-  if (!parsedOk) {
+  bool ok = emitRecord(record, summary, "测试寄存器", "", parsed, message);
+  appendHistory("info", "测试历史记录 " + std::to_string(record.recordNo), parsed, ok);
+  if (!ok) {
     code = "DEFLECTION_FRAME_INVALID";
     return false;
   }
   code.clear();
+  return true;
+}
+
+bool DeflectionService::simulateRecord(std::string& code, std::string& message) {
+  int round = simulationCounter_++;
+  int delta = (round % 5) - 2;  // -2..+2 mm/1000，连续点击时数值略微变化
+  static const int kMaxima[7] = {1909, 1915, 1905, 1909, 1926, 1936, 1943};
+  static const int kMinima[7] = {1842, 1836, 1834, 1842, 1872, 1883, 1902};
+  static const uint32_t kSamples[7] = {260, 259, 253, 258, 259, 259, 252};
+  std::vector<uint16_t> registers(kRecordWords, 0);
+  registers[0] = 2;
+  registers[1] = 1;
+  registers[2] = static_cast<uint16_t>(kCompleteSevenPoints);
+  registers[3] = 0x07;
+  uint32_t recordNo = 4 + static_cast<uint32_t>(round % 90);
+  writeWord32(registers, 4, recordNo);
+  writeWord32(registers, 6, 1);
+  writeWord32(registers, 8, 0);
+  writeWord32(registers, 10, 2000);
+  SYSTEMTIME st{};
+  GetLocalTime(&st);
+  std::tm local{};
+  local.tm_year = st.wYear - 1900;
+  local.tm_mon = st.wMonth - 1;
+  local.tm_mday = st.wDay;
+  local.tm_hour = st.wHour;
+  local.tm_min = st.wMinute;
+  local.tm_sec = st.wSecond;
+  std::tm base{};
+  base.tm_year = 100;
+  base.tm_mon = 0;
+  base.tm_mday = 1;
+  std::time_t baseTime = std::mktime(&base);
+  std::time_t now = std::mktime(&local);
+  uint32_t seconds = now > baseTime ? static_cast<uint32_t>(now - baseTime) : 0;
+  writeWord32(registers, 12, seconds);
+  writeWord32(registers, 14, seconds);
+  writeWord32(registers, 16, 0);
+  writeWord32(registers, 18, 2);
+  const std::string product = "SN12345678";
+  const std::string operatorName = "host";
+  for (size_t i = 0; i < 8; ++i) {
+    char high = i * 2 < product.size() ? product[i * 2] : '\0';
+    char low = i * 2 + 1 < product.size() ? product[i * 2 + 1] : '\0';
+    registers[20 + i] = static_cast<uint16_t>((static_cast<unsigned char>(high) << 8) |
+                                              static_cast<unsigned char>(low));
+  }
+  for (size_t i = 0; i < 8; ++i) {
+    char high = i * 2 < operatorName.size() ? operatorName[i * 2] : '\0';
+    char low = i * 2 + 1 < operatorName.size() ? operatorName[i * 2 + 1] : '\0';
+    registers[28 + i] = static_cast<uint16_t>((static_cast<unsigned char>(high) << 8) |
+                                              static_cast<unsigned char>(low));
+  }
+  for (int i = 0; i < 7; ++i) {
+    int maxValue = kMaxima[i] + delta;
+    int minValue = kMinima[i] + delta;
+    int range = maxValue - minValue;
+    writeWord32(registers, 36 + static_cast<size_t>(i) * 2, static_cast<uint32_t>(maxValue));
+    writeWord32(registers, 50 + static_cast<size_t>(i) * 2, static_cast<uint32_t>(minValue));
+    writeWord32(registers, 64 + static_cast<size_t>(i) * 2, static_cast<uint32_t>(range));
+    writeWord32(registers, 78 + static_cast<size_t>(i) * 2, kSamples[i]);
+    registers[92 + i] = 1;
+  }
+  registers[99] = 0;
+  registers[100] = 7;
+  registers[101] = 0;
+
+  RecordData record;
+  std::string error;
+  if (!parseRecord(registers, record, error)) {
+    code = "DEFLECTION_SIMULATE_FAILED";
+    message = error;
+    return false;
+  }
+  SummaryData summary;
+  summary.valid = true;
+  summary.identifier = 4454;
+  summary.version = 0x0100;
+  summary.multiplier = 1000;
+  summary.wordsPerRecord = kRecordWords;
+  summary.capacity = kMaxHistoryRecords;
+  summary.historyCount = 1;
+  summary.generation = 2;
+  summary.newestRecordNo = record.recordNo;
+  summary.oldestRecordNo = record.recordNo;
+  std::string parsed;
+  bool ok = emitRecord(record, summary, "模拟数据", "SIM", parsed, message);
+  appendHistory("sim", "模拟历史记录 " + std::to_string(record.recordNo), parsed, ok);
+  notifyUi();
+  if (!ok) {
+    code = "DEFLECTION_SIMULATE_FAILED";
+    return false;
+  }
+  code.clear();
+  message = "已模拟一笔历史记录：" + parsed + "；" + message;
   return true;
 }
 
@@ -880,12 +1089,12 @@ bool DeflectionService::readNow(std::string& code, std::string& message) {
     handle = static_cast<std::uintptr_t>(tempSocket);
     temporary = true;
   }
-  std::vector<uint16_t> registers;
-  std::string txHex;
-  std::string rxHex;
+  RecordData record;
+  SummaryData summary;
+  std::string exchange;
   std::string error;
   bool connectionLost = false;
-  bool ok = readFrame(handle, config, registers, txHex, rxHex, error, connectionLost);
+  bool ok = fetchRecord(handle, config, record, summary, exchange, error, connectionLost);
   if (temporary) closesocket(tempSocket);
   if (!ok) {
     code = "DEFLECTION_READ_FAILED";
@@ -895,9 +1104,9 @@ bool DeflectionService::readNow(std::string& code, std::string& message) {
     return false;
   }
   std::string parsed;
-  bool parsedOk = handleFrame(registers, temporary ? "测试读取" : "", parsed, message);
-  appendHistory("read", "TX " + txHex + "\r\nRX " + rxHex, parsed, parsedOk);
-  if (!parsedOk) {
+  bool emitted = emitRecord(record, summary, temporary ? "测试读取" : "", exchange, parsed, message);
+  appendHistory("read", exchange, parsed, emitted);
+  if (!emitted) {
     code = "DEFLECTION_FRAME_INVALID";
     return false;
   }
@@ -905,17 +1114,15 @@ bool DeflectionService::readNow(std::string& code, std::string& message) {
   return true;
 }
 
-bool DeflectionService::probe(const std::string& host, int port, int unitId, int function, int startRegister,
-                              int registerCount, int timeoutMs, std::string& message) {
+bool DeflectionService::probe(const std::string& host, int port, int unitId, const std::string& source,
+                              int historyIndex, int timeoutMs, std::string& message) {
   DeflectionConfig config;
   config.host = trimText(host);
   config.port = port;
   config.unitId = unitId;
-  config.function = function;
-  config.startRegister = startRegister;
-  config.registerCount = registerCount;
+  config.source = source;
+  config.historyIndex = historyIndex;
   config.timeoutMs = timeoutMs;
-  config.mapping.clear();
   if (config.host.empty()) {
     message = "请先填写仪表地址";
     return false;
@@ -928,16 +1135,12 @@ bool DeflectionService::probe(const std::string& host, int port, int unitId, int
     message = "从站地址必须是 1 到 247";
     return false;
   }
-  if (config.function != 3 && config.function != 4) {
-    message = "功能码必须是 3 或 4";
+  if (config.source != "history" && config.source != "current") {
+    message = "读取内容必须是 history 或 current";
     return false;
   }
-  if (config.startRegister < 0 || config.startRegister > 65535) {
-    message = "起始寄存器必须是 0 到 65535";
-    return false;
-  }
-  if (config.registerCount < 1 || config.registerCount > static_cast<int>(kMaxRegisters)) {
-    message = "寄存器数量必须是 1 到 125";
+  if (config.historyIndex < 1 || config.historyIndex > kMaxHistoryRecords) {
+    message = "历史序号必须是 1 到 20";
     return false;
   }
   sockaddr_in address{};
@@ -956,15 +1159,15 @@ bool DeflectionService::probe(const std::string& host, int port, int unitId, int
     appendHistory("err", message, "", false);
     return false;
   }
-  std::vector<uint16_t> registers;
-  std::string txHex;
-  std::string rxHex;
+  RecordData record;
+  SummaryData summary;
+  std::string exchange;
   std::string error;
   bool connectionLost = false;
   bool ok = false;
   {
     std::lock_guard<std::mutex> io(ioMu_);
-    ok = readFrame(static_cast<std::uintptr_t>(sock), config, registers, txHex, rxHex, error, connectionLost);
+    ok = fetchRecord(static_cast<std::uintptr_t>(sock), config, record, summary, exchange, error, connectionLost);
   }
   closesocket(sock);
   if (!ok) {
@@ -973,8 +1176,16 @@ bool DeflectionService::probe(const std::string& host, int port, int unitId, int
     notifyUi();
     return false;
   }
-  message = "已连接，读取 " + std::to_string(registers.size()) + " 个寄存器：" + registerListText(registers);
-  appendHistory("read", "TX " + txHex + "\r\nRX " + rxHex, message, true);
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    lastRecord_ = record;
+    rememberSummaryLocked(summary);
+    lastRecordText_ = std::string("记录 ") + std::to_string(record.recordNo) + " · " +
+                      resultText(record.overallResult) + " · " + statusTextOf(record.status);
+  }
+  message = "已连接：历史 " + std::to_string(summary.historyCount) + " 笔，记录 " +
+            std::to_string(record.recordNo) + "，" + resultText(record.overallResult);
+  appendHistory("read", exchange, message, true);
   notifyUi();
   return true;
 }
@@ -989,7 +1200,7 @@ bool DeflectionService::attachLast(std::string& message) {
   {
     std::lock_guard<std::mutex> lock(mu_);
     if (!hasLast_ || lastValues_.empty()) {
-      message = "还没有收到挠度测量结果";
+      message = "还没有读到挠度测量结果";
       return false;
     }
     values = lastValues_;
@@ -1021,30 +1232,78 @@ std::string DeflectionService::statusText() const {
   std::string text = "挠度仪：";
   text += connected_ ? "已连接" : "未连接";
   if (!endpoint_.empty()) text += "（" + endpoint_ + "）";
-  if (frameCount_ > 0) text += " · 已读 " + std::to_string(frameCount_) + " 帧";
-  if (hasLast_ && !lastValues_.empty()) {
-    text += " · 最近 ";
-    size_t count = 0;
-    for (const auto& pair : lastValues_) {
-      if (count >= 3) {
-        text += " …";
-        break;
-      }
-      if (count) text += "，";
-      text += pair.first + "=" + formatNumber(pair.second);
-      ++count;
+  if (lastSummary_.valid) {
+    text += " · 历史 " + std::to_string(lastSummary_.historyCount) + " 笔";
+  }
+  if (lastRecord_.valid) {
+    text += " · 记录 " + std::to_string(lastRecord_.recordNo) + " · " + resultText(lastRecord_.overallResult);
+    if (hasLast_ && lastValues_.count("deflection")) {
+      text += " · 挠度 " + formatMm(lastValues_.at("deflection")) + " mm";
+    }
+    if (hasLast_ && lastValues_.count("residual_deflection")) {
+      text += " · 残余 " + formatMm(lastValues_.at("residual_deflection")) + " mm";
     }
   }
+  if (frameCount_ > 0) text += " · 已读 " + std::to_string(frameCount_) + " 笔";
   if (!lastError_.empty()) text += " · " + lastError_;
   return text;
+}
+
+nlohmann::json DeflectionService::recordJson(const RecordData& record) const {
+  if (!record.valid) return nullptr;
+  nlohmann::json points = nlohmann::json::array();
+  for (const auto& point : record.points) {
+    points.push_back({
+        {"index", point.index},
+        {"max", point.maxMm},
+        {"min", point.minMm},
+        {"range", point.rangeMm},
+        {"samples", point.samples},
+        {"result", point.result},
+    });
+  }
+  return {
+      {"recordNo", record.recordNo},
+      {"status", record.status},
+      {"overallResult", record.overallResult},
+      {"validBits", record.validBits},
+      {"timeFlags", record.timeFlags},
+      {"startTime", record.startTime},
+      {"endTime", record.endTime},
+      {"lowerLimit", record.lowerLimit},
+      {"upperLimit", record.upperLimit},
+      {"product", record.product},
+      {"operator", record.operatorName},
+      {"probeFailures", record.probeFailures},
+      {"generation", record.generation},
+      {"firstError", record.firstError},
+      {"currentPoint", record.currentPoint},
+      {"points", points},
+  };
+}
+
+nlohmann::json DeflectionService::summaryJson(const SummaryData& summary) const {
+  if (!summary.valid) return nullptr;
+  return {
+      {"identifier", summary.identifier},
+      {"version", summary.version},
+      {"multiplier", summary.multiplier},
+      {"wordsPerRecord", summary.wordsPerRecord},
+      {"capacity", summary.capacity},
+      {"historyCount", summary.historyCount},
+      {"generation", summary.generation},
+      {"flags", summary.flags},
+      {"currentError", summary.currentError},
+      {"historyError", summary.historyError},
+      {"newestRecordNo", summary.newestRecordNo},
+      {"oldestRecordNo", summary.oldestRecordNo},
+  };
 }
 
 nlohmann::json DeflectionService::statusJson(size_t historyLimit) const {
   std::lock_guard<std::mutex> lock(mu_);
   nlohmann::json values = nlohmann::json::object();
   for (const auto& pair : lastValues_) values[pair.first] = pair.second;
-  nlohmann::json registers = nlohmann::json::array();
-  for (uint16_t value : lastRegisters_) registers.push_back(value);
   nlohmann::json history = nlohmann::json::array();
   size_t start = history_.size() > historyLimit ? history_.size() - historyLimit : 0;
   for (size_t i = start; i < history_.size(); ++i) {
@@ -1066,13 +1325,10 @@ nlohmann::json DeflectionService::statusJson(size_t historyLimit) const {
            {"host", config_.host},
            {"port", config_.port},
            {"unitId", config_.unitId},
-           {"function", config_.function},
-           {"startRegister", config_.startRegister},
-           {"registerCount", config_.registerCount},
-           {"dataType", config_.dataType},
-           {"byteOrder", config_.byteOrder},
-           {"mapping", config_.mapping},
-           {"scale", config_.scale},
+           {"source", config_.source},
+           {"historyIndex", config_.historyIndex},
+           {"pointIndex", config_.pointIndex},
+           {"spanMm", config_.spanMm},
            {"pollMs", config_.pollMs},
            {"timeoutMs", config_.timeoutMs},
            {"autoAttach", config_.autoAttach},
@@ -1082,9 +1338,9 @@ nlohmann::json DeflectionService::statusJson(size_t historyLimit) const {
       {"localAddress", localAddress_},
       {"frameCount", frameCount_},
       {"lastFrameAt", lastFrameAt_},
-      {"lastRegisters", registers},
-      {"lastFrame", lastRaw_},
-      {"lastRegisterText", lastRegisterText_},
+      {"lastRecordText", lastRecordText_},
+      {"lastSummary", summaryJson(lastSummary_)},
+      {"lastRecord", recordJson(lastRecord_)},
       {"lastValues", values},
       {"lastMessage", lastMessage_},
       {"lastTaskId", lastTaskId_},

@@ -11,9 +11,13 @@
 
 enum class AndonLight { Unknown, Off, Green, Yellow, Red };
 
+// 本地联调默认的安灯查询地址（FMMS BFF）：GET /api/andon/status?workstation_code=...
+inline constexpr char kDefaultAndonApiUrl[] = "http://127.0.0.1:5180/api/andon/status";
+
 struct AndonConfig {
   bool enabled = false;
-  std::string apiUrl;
+  std::string apiUrl = kDefaultAndonApiUrl;
+  std::string workstationCode;  // 工位编号；轮询时自动带 workstation_code 参数
   int pollSeconds = 5;
   std::string devicePort;   // 空表示自动找 CP210x 串口
   int deviceBaud = 9600;
@@ -58,7 +62,8 @@ class AndonService {
   AndonStatus status() const;
 
   // 校验并保存。失败时 errorCode/errorMessage 可直接返回给调用方。
-  bool applySettings(bool enabled, const std::string& apiUrl, int pollSeconds, std::string& errorCode,
+  bool applySettings(bool enabled, const std::string& apiUrl, int pollSeconds,
+                     const std::string& workstationCode, std::string& errorCode,
                      std::string& errorMessage);
 
   // 立即查询一次，返回查询后的状态。
@@ -74,7 +79,7 @@ class AndonService {
 
  private:
   void run();
-  void pollOnce(const std::string& url, bool manual);
+  void pollOnce(const std::string& apiUrl, const std::string& workstationCode, bool manual);
   bool driveDevice(const AndonConfig& config, AndonLight light, std::string& error);
   std::string resolveDevicePort(const AndonConfig& config) const;
   void saveConfig() const;

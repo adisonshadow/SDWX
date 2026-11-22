@@ -64,6 +64,7 @@ constexpr int IDC_SET_CLOSE = 1109;
 constexpr int IDC_SET_STATUS = 1110;
 constexpr int IDC_SET_DEVICE = 1111;
 constexpr int IDC_SET_TAB = 1112;
+constexpr int IDC_SET_WORKSTATION = 1142;
 constexpr int IDC_SET_ENDO_ENABLE = 1120;
 constexpr int IDC_SET_ENDO_STATUS = 1121;
 constexpr int IDC_SET_ENDO_DETECT = 1122;
@@ -127,13 +128,10 @@ constexpr int IDC_SET_DEFLECTION_ENABLE = 1210;
 constexpr int IDC_SET_DEFLECTION_HOST = 1211;
 constexpr int IDC_SET_DEFLECTION_PORT = 1212;
 constexpr int IDC_SET_DEFLECTION_UNIT = 1213;
-constexpr int IDC_SET_DEFLECTION_FUNCTION = 1214;
-constexpr int IDC_SET_DEFLECTION_START = 1215;
-constexpr int IDC_SET_DEFLECTION_COUNT = 1216;
-constexpr int IDC_SET_DEFLECTION_DATATYPE = 1217;
-constexpr int IDC_SET_DEFLECTION_BYTEORDER = 1218;
-constexpr int IDC_SET_DEFLECTION_SCALE = 1219;
-constexpr int IDC_SET_DEFLECTION_MAPPING = 1220;
+constexpr int IDC_SET_DEFLECTION_SOURCE = 1214;
+constexpr int IDC_SET_DEFLECTION_INDEX = 1215;
+constexpr int IDC_SET_DEFLECTION_SPAN = 1216;
+constexpr int IDC_SET_DEFLECTION_POINT = 1217;
 constexpr int IDC_SET_DEFLECTION_POLL = 1221;
 constexpr int IDC_SET_DEFLECTION_TIMEOUT = 1222;
 constexpr int IDC_SET_DEFLECTION_AUTOATTACH = 1223;
@@ -141,6 +139,7 @@ constexpr int IDC_SET_DEFLECTION_STATUS = 1224;
 constexpr int IDC_SET_DEFLECTION_LAST = 1225;
 constexpr int IDC_SET_DEFLECTION_TEST_CONNECT = 1226;
 constexpr int IDC_SET_DEFLECTION_TEST_WINDOW = 1227;
+constexpr int IDC_SET_DEFLECTION_SIMULATE = 1228;
 constexpr int IDC_DEFL_SUMMARY = 1230;
 constexpr int IDC_DEFL_REGISTERS = 1231;
 constexpr int IDC_DEFL_LOG = 1232;
@@ -148,6 +147,7 @@ constexpr int IDC_DEFL_READ = 1233;
 constexpr int IDC_DEFL_RECONNECT = 1234;
 constexpr int IDC_DEFL_CLEAR = 1235;
 constexpr int IDC_DEFL_CLOSE = 1236;
+constexpr int IDC_DEFL_SIMULATE = 1237;
 constexpr int IDC_CAM_STATUS = 1301;
 constexpr int IDC_CAM_SHOOT = 1302;
 constexpr int IDC_CAM_OPEN = 1303;
@@ -171,7 +171,7 @@ constexpr int IDC_ENDO_OPEN = 1206;
 constexpr int IDC_ENDO_PULL = 1207;
 constexpr int IDC_ENDO_USE = 1208;
 constexpr int IDC_ENDO_CLOSE = 1209;
-constexpr wchar_t kAppVersion[] = L"1.1.3";
+constexpr wchar_t kAppVersion[] = L"1.2.0";
 constexpr wchar_t kHeaderTitle[] = L"SD厂N车间数字化测量采集";
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValueName[] = L"measurement-adapter";
@@ -195,9 +195,7 @@ enum class HitAction {
   QualifiedPass,
   QualifiedFail,
   CameraOpen,
-  CameraShot,
-  CmmUseLast,
-  DeflectionUseLast
+  CameraShot
 };
 
 struct Hit {
@@ -502,6 +500,7 @@ struct DeviceBadge {
   COLORREF dot = RGB(150, 150, 150);
   std::wstring type;
   std::wstring model = L"设备未接入";
+  bool disabled = false;
 };
 
 DeviceBadge describeDevice(const TaskView& view) {
@@ -511,6 +510,7 @@ DeviceBadge describeDevice(const TaskView& view) {
     EndoscopeStatus status = g_endoscope->status();
     if (!g_endoscope->config().enabled) {
       badge.dot = RGB(150, 150, 150);
+      badge.disabled = true;
     } else if (status.deviceConnected && status.watching) {
       badge.dot = RGB(0, 150, 70);
       std::string model = status.deviceModel.empty() ? status.deviceSerial : status.deviceModel;
@@ -534,6 +534,7 @@ DeviceBadge describeDevice(const TaskView& view) {
     }
     if (!config.enabled) {
       badge.dot = RGB(150, 150, 150);
+      badge.disabled = true;
     } else if (!name.empty() || status.deviceConnected) {
       badge.dot = RGB(0, 150, 70);
       badge.model = name.empty() ? L"默认摄像头" : utf8ToWide(name);
@@ -548,6 +549,7 @@ DeviceBadge describeDevice(const TaskView& view) {
     std::string name = status.value("deviceName", std::string());
     if (!enabled) {
       badge.dot = RGB(150, 150, 150);
+      badge.disabled = true;
     } else if (!listening || !connected) {
       badge.dot = RGB(205, 40, 40);
     } else {
@@ -561,6 +563,7 @@ DeviceBadge describeDevice(const TaskView& view) {
     std::string endpoint = status.value("endpoint", std::string());
     if (!enabled) {
       badge.dot = RGB(150, 150, 150);
+      badge.disabled = true;
     } else if (!connected) {
       badge.dot = RGB(205, 40, 40);
     } else {
@@ -574,12 +577,16 @@ DeviceBadge describeDevice(const TaskView& view) {
     std::string endpoint = status.value("endpoint", std::string());
     if (!enabled) {
       badge.dot = RGB(150, 150, 150);
+      badge.disabled = true;
     } else if (!connected) {
       badge.dot = RGB(205, 40, 40);
     } else {
       badge.dot = RGB(0, 150, 70);
       badge.model = endpoint.empty() ? L"已连接" : utf8ToWide(endpoint);
     }
+  } else if (view.deviceType == "digital_micrometer") {
+    badge.dot = RGB(150, 150, 150);
+    badge.disabled = true;
   }
   return badge;
 }
@@ -688,18 +695,26 @@ void layoutPanel() {
       int gap1 = dp(6);
       int gap2 = dp(8);
       int typeW = textWidth(g_fontBold, badge.type);
-      int maxModelW = std::max(dp(40), contentW - dp(170) - dotW - gap1 - typeW - gap2);
+      std::wstring disabledText = badge.disabled ? L"未启用" : L"";
+      int disabledW = disabledText.empty() ? 0 : textWidth(g_font, disabledText);
+      int maxModelW = std::max(dp(40), contentW - dp(170) - dotW - gap1 - typeW - gap2 -
+                                          (disabledW > 0 ? disabledW + gap2 : 0));
       int modelW = badge.model.empty() ? 0 : std::min(textWidth(g_font, badge.model), maxModelW);
-      int total = dotW + gap1 + typeW + (modelW > 0 ? gap2 + modelW : 0);
+      int total = dotW + gap1 + typeW + (modelW > 0 ? gap2 + modelW : 0) +
+                  (disabledW > 0 ? gap2 + disabledW : 0);
       int startX = margin + (contentW - total) / 2;
       int minX = margin + labelW + dp(12);
       if (startX < minX) startX = minX;
       if (startX + total > margin + contentW) startX = std::max(margin, margin + contentW - total);
       addText(startX, y, dotW, rowH, dot, badge.dot, false, true, false, true);
       addText(startX + dotW + gap1, y, typeW, rowH, badge.type, RGB(48, 52, 58), true, true, false, true);
+      int stateX = startX + dotW + gap1 + typeW;
       if (modelW > 0) {
-        addText(startX + dotW + gap1 + typeW + gap2, y, modelW, rowH, badge.model, RGB(120, 124, 132), false, true,
-                false, true);
+        addText(stateX + gap2, y, modelW, rowH, badge.model, RGB(120, 124, 132), false, true, false, true);
+        stateX += gap2 + modelW;
+      }
+      if (disabledW > 0) {
+        addText(stateX + gap2, y, disabledW, rowH, disabledText, RGB(120, 124, 132), false, true, false, true);
       }
       y += rowH + dp(10);
     }
@@ -785,47 +800,6 @@ void layoutPanel() {
         y += tileH + dp(8);
       }
       y += dp(2);
-    }
-
-    if (shown->barcode && g_barcode) {
-      std::wstring status = utf8ToWide(g_barcode->statusText());
-      int statusH = textHeight(g_font, status, contentW, dp(48));
-      addText(margin, y, contentW, statusH, status, RGB(36, 99, 168), false, true);
-      y += statusH + dp(2);
-      std::wstring hint = L"用条码扫描枪扫描，识别后自动写入本任务。";
-      int hintH = textHeight(g_font, hint, contentW, dp(30));
-      addText(margin, y, contentW, hintH, hint, RGB(110, 116, 126), false, true);
-      y += hintH + dp(8);
-    }
-
-    if (shown->deviceType == "handheld_cmm" && g_cmm) {
-      std::wstring status = utf8ToWide(g_cmm->statusText());
-      int statusH = textHeight(g_font, status, contentW, dp(48));
-      addText(margin, y, contentW, statusH, status, RGB(36, 99, 168), false, true);
-      y += statusH + dp(2);
-      std::wstring hint = L"在仪器上完成测量，结果自动填入本任务；先测量后建任务时点「采用最近一次」。";
-      int hintH = textHeight(g_font, hint, contentW, dp(40));
-      addText(margin, y, contentW, hintH, hint, RGB(110, 116, 126), false, true);
-      y += hintH + dp(5);
-      int useW = textWidth(g_font, L"采用最近一次") + dp(36);
-      addButton(margin, y, useW, dp(28), L"采用最近一次", HitAction::CmmUseLast, -1, g_cmm->hasLastValues(), false,
-                true);
-      y += dp(28) + dp(8);
-    }
-
-    if (shown->deviceType == "deflection_gauge" && g_deflection) {
-      std::wstring status = utf8ToWide(g_deflection->statusText());
-      int statusH = textHeight(g_font, status, contentW, dp(48));
-      addText(margin, y, contentW, statusH, status, RGB(36, 99, 168), false, true);
-      y += statusH + dp(2);
-      std::wstring hint = L"挠度仪通过网线（Modbus TCP）接入，测量值自动填入本任务；先测量后建任务时点「采用最近一次」。";
-      int hintH = textHeight(g_font, hint, contentW, dp(40));
-      addText(margin, y, contentW, hintH, hint, RGB(110, 116, 126), false, true);
-      y += hintH + dp(5);
-      int useW = textWidth(g_font, L"采用最近一次") + dp(36);
-      addButton(margin, y, useW, dp(28), L"采用最近一次", HitAction::DeflectionUseLast, -1,
-                g_deflection->hasLastValues(), false, true);
-      y += dp(28) + dp(8);
     }
 
     std::wstring targetHead = L"测量目标";
@@ -1209,22 +1183,6 @@ void fire(int index) {
       auto* text = new std::wstring(utf8ToWide(message));
       if (!g_hwnd || !PostMessageW(g_hwnd, WM_APP_ENDO_MESSAGE, ok ? 1 : 0, reinterpret_cast<LPARAM>(text))) delete text;
     }).detach();
-    return;
-  }
-  if (hit.action == HitAction::CmmUseLast) {
-    if (!g_cmm) return;
-    std::string message;
-    g_cmm->attachLast(message);
-    g_notice = utf8ToWide(message);
-    layoutPanel();
-    return;
-  }
-  if (hit.action == HitAction::DeflectionUseLast) {
-    if (!g_deflection) return;
-    std::string message;
-    g_deflection->attachLast(message);
-    g_notice = utf8ToWide(message);
-    layoutPanel();
     return;
   }
   if (hit.action == HitAction::EndoImage) {
@@ -2009,6 +1967,10 @@ void fillSettings(HWND hwnd) {
     }
   }
   if (HWND edit = settingsItem(IDC_SET_URL)) SetWindowTextW(edit, utf8ToWide(url).c_str());
+  std::string workstationCode = g_andon ? g_andon->config().workstationCode : "";
+  if (HWND edit = settingsItem(IDC_SET_WORKSTATION)) {
+    SetWindowTextW(edit, utf8ToWide(workstationCode).c_str());
+  }
   int modeId = (g_tasks && g_tasks->processMode() == TaskService::ProcessMode::Queue) ? IDC_SET_QUEUE : IDC_SET_OVERWRITE;
   if (HWND overwrite = settingsItem(IDC_SET_OVERWRITE)) {
     SendMessageW(overwrite, BM_SETCHECK, modeId == IDC_SET_OVERWRITE ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -2050,7 +2012,10 @@ void fillSettings(HWND hwnd) {
     if (HWND check = settingsItem(IDC_SET_ANDON_ENABLE)) {
       SendMessageW(check, BM_SETCHECK, config.enabled ? BST_CHECKED : BST_UNCHECKED, 0);
     }
-    if (HWND edit = settingsItem(IDC_SET_ANDON_URL)) SetWindowTextW(edit, utf8ToWide(config.apiUrl).c_str());
+    if (HWND edit = settingsItem(IDC_SET_ANDON_URL)) {
+      std::string apiUrl = config.apiUrl.empty() ? kDefaultAndonApiUrl : config.apiUrl;
+      SetWindowTextW(edit, utf8ToWide(apiUrl).c_str());
+    }
     if (HWND edit = settingsItem(IDC_SET_ANDON_POLL)) {
       SetWindowTextW(edit, std::to_wstring(config.pollSeconds).c_str());
     }
@@ -2139,37 +2104,19 @@ void fillSettings(HWND hwnd) {
     if (HWND edit = settingsItem(IDC_SET_DEFLECTION_HOST)) SetWindowTextW(edit, utf8ToWide(config.host).c_str());
     if (HWND edit = settingsItem(IDC_SET_DEFLECTION_PORT)) SetWindowTextW(edit, std::to_wstring(config.port).c_str());
     if (HWND edit = settingsItem(IDC_SET_DEFLECTION_UNIT)) SetWindowTextW(edit, std::to_wstring(config.unitId).c_str());
-    if (HWND combo = settingsItem(IDC_SET_DEFLECTION_FUNCTION)) {
-      SendMessageW(combo, CB_SETCURSEL, config.function == 4 ? 1 : 0, 0);
+    if (HWND combo = settingsItem(IDC_SET_DEFLECTION_SOURCE)) {
+      SendMessageW(combo, CB_SETCURSEL, config.source == "current" ? 1 : 0, 0);
     }
-    if (HWND edit = settingsItem(IDC_SET_DEFLECTION_START)) {
-      SetWindowTextW(edit, std::to_wstring(config.startRegister).c_str());
+    if (HWND edit = settingsItem(IDC_SET_DEFLECTION_INDEX)) {
+      SetWindowTextW(edit, std::to_wstring(config.historyIndex).c_str());
     }
-    if (HWND edit = settingsItem(IDC_SET_DEFLECTION_COUNT)) {
-      SetWindowTextW(edit, std::to_wstring(config.registerCount).c_str());
+    if (HWND combo = settingsItem(IDC_SET_DEFLECTION_POINT)) {
+      SendMessageW(combo, CB_SETCURSEL, std::max(0, std::min(7, config.pointIndex)), 0);
     }
-    if (HWND combo = settingsItem(IDC_SET_DEFLECTION_DATATYPE)) {
-      const wchar_t* types[5] = {L"int16", L"uint16", L"int32", L"uint32", L"float32"};
-      int index = 4;
-      for (int i = 0; i < 5; ++i) {
-        if (config.dataType == wideToUtf8(types[i])) index = i;
-      }
-      SendMessageW(combo, CB_SETCURSEL, index, 0);
-    }
-    if (HWND combo = settingsItem(IDC_SET_DEFLECTION_BYTEORDER)) {
-      int index = 0;
-      if (config.byteOrder == "CDAB") index = 1;
-      else if (config.byteOrder == "BADC") index = 2;
-      else if (config.byteOrder == "DCBA") index = 3;
-      SendMessageW(combo, CB_SETCURSEL, index, 0);
-    }
-    if (HWND edit = settingsItem(IDC_SET_DEFLECTION_SCALE)) {
+    if (HWND edit = settingsItem(IDC_SET_DEFLECTION_SPAN)) {
       wchar_t buffer[64];
-      swprintf_s(buffer, L"%g", config.scale);
+      swprintf_s(buffer, L"%g", config.spanMm);
       SetWindowTextW(edit, buffer);
-    }
-    if (HWND edit = settingsItem(IDC_SET_DEFLECTION_MAPPING)) {
-      SetWindowTextW(edit, utf8ToWide(config.mapping).c_str());
     }
     if (HWND edit = settingsItem(IDC_SET_DEFLECTION_POLL)) SetWindowTextW(edit, std::to_wstring(config.pollMs).c_str());
     if (HWND edit = settingsItem(IDC_SET_DEFLECTION_TIMEOUT)) {
@@ -2226,6 +2173,12 @@ void buildGeneralPage(HWND page) {
   y += labelH + dp(2);
   HWND url = addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_AUTOHSCROLL | WS_TABSTOP, IDC_SET_URL, 0, y, width, editH);
   SendMessageW(url, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"http://server/api/measurement/result"));
+  y += editH + gap + dp(6);
+  addChild(page, L"STATIC", L"工位编号", 0, SS_LEFT, 0, 0, y, width, labelH);
+  y += labelH + dp(2);
+  HWND workstation = addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_AUTOHSCROLL | WS_TABSTOP,
+                               IDC_SET_WORKSTATION, 0, y, width, editH);
+  SendMessageW(workstation, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"例如 OP02-1"));
   y += editH + gap + dp(6);
   addChild(page, L"STATIC", L"处理 API 的模式", 0, SS_LEFT, 0, 0, y, width, labelH);
   y += labelH + dp(2);
@@ -2487,20 +2440,24 @@ std::wstring deflectionSummaryLine() {
 std::wstring deflectionLastLine() {
   if (!g_deflection) return L"最近读取：挠度仪未初始化";
   nlohmann::json status = g_deflection->statusJson(1);
-  std::string registers = status.value("lastRegisterText", std::string());
-  if (registers.empty()) return L"最近读取：还没有读到数据";
-  std::wstring text = L"最近读取：寄存器 " + utf8ToWide(registers);
-  if (status.contains("lastValues") && status["lastValues"].is_object() && !status["lastValues"].empty()) {
-    std::wstring values;
-    for (auto it = status["lastValues"].begin(); it != status["lastValues"].end(); ++it) {
-      if (!values.empty()) values += L"，";
-      values += utf8ToWide(it.key()) + L"=";
-      double number = it.value().is_number() ? it.value().get<double>() : 0;
+  if (!status.contains("lastRecord") || !status["lastRecord"].is_object()) {
+    return L"最近读取：还没有读到历史记录";
+  }
+  const auto& record = status["lastRecord"];
+  std::wstring text = L"最近读取：记录 " + std::to_wstring(record.value("recordNo", 0)) + L" · " +
+                      utf8ToWide(record.value("product", std::string()));
+  if (status.contains("lastValues") && status["lastValues"].is_object()) {
+    const auto& values = status["lastValues"];
+    if (values.contains("deflection")) {
       wchar_t buffer[64];
-      swprintf_s(buffer, L"%g", number);
-      values += buffer;
+      swprintf_s(buffer, L"%.3f", values["deflection"].get<double>());
+      text += L" · 挠度 " + std::wstring(buffer) + L" mm";
     }
-    text += L" → " + values;
+    if (values.contains("residual_deflection")) {
+      wchar_t buffer[64];
+      swprintf_s(buffer, L"%.3f", values["residual_deflection"].get<double>());
+      text += L" · 残余 " + std::wstring(buffer) + L" mm";
+    }
   }
   return text;
 }
@@ -2659,14 +2616,14 @@ void buildDeflectionPage(HWND page) {
   int height = client.bottom - client.top;
   int y = dp(4);
 
-  addChild(page, L"BUTTON", L"启用挠度仪采集（网线接入，Modbus TCP）", 0, BS_AUTOCHECKBOX | WS_TABSTOP,
+  addChild(page, L"BUTTON", L"启用挠度仪采集（Modbus TCP，20 笔历史协议）", 0, BS_AUTOCHECKBOX | WS_TABSTOP,
            IDC_SET_DEFLECTION_ENABLE, 0, y, width, dp(24));
   y += dp(30);
 
   addChild(page, L"STATIC", L"仪表地址", 0, SS_LEFT, 0, 0, y + dp(4), dp(64), dp(20));
   HWND host = addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_AUTOHSCROLL | WS_TABSTOP, IDC_SET_DEFLECTION_HOST,
                        dp(68), y, dp(140), dp(24));
-  SendMessageW(host, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"192.168.1.100"));
+  SendMessageW(host, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"192.168.1.88"));
   addChild(page, L"STATIC", L"端口", 0, SS_LEFT, 0, dp(218), y + dp(4), dp(36), dp(20));
   addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_SET_DEFLECTION_PORT,
            dp(256), y, dp(60), dp(24));
@@ -2675,78 +2632,64 @@ void buildDeflectionPage(HWND page) {
   addChild(page, L"STATIC", L"从站", 0, SS_LEFT, 0, 0, y + dp(4), dp(36), dp(20));
   addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_SET_DEFLECTION_UNIT,
            dp(38), y, dp(56), dp(24));
-  addChild(page, L"STATIC", L"功能码", 0, SS_LEFT, 0, dp(108), y + dp(4), dp(56), dp(20));
-  HWND function = addChild(page, L"COMBOBOX", L"", WS_EX_CLIENTEDGE, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-                           IDC_SET_DEFLECTION_FUNCTION, dp(166), y, dp(196), dp(120));
-  SendMessageW(function, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"03 读保持寄存器"));
-  SendMessageW(function, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"04 读输入寄存器"));
+  addChild(page, L"STATIC", L"读取", 0, SS_LEFT, 0, dp(108), y + dp(4), dp(36), dp(20));
+  HWND source = addChild(page, L"COMBOBOX", L"", WS_EX_CLIENTEDGE, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
+                         IDC_SET_DEFLECTION_SOURCE, dp(148), y, dp(196), dp(120));
+  SendMessageW(source, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"最新历史记录（400 起）"));
+  SendMessageW(source, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"当前测量（288 起）"));
   y += dp(34);
 
-  addChild(page, L"STATIC", L"起始寄存器", 0, SS_LEFT, 0, 0, y + dp(4), dp(76), dp(20));
-  addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_AUTOHSCROLL | WS_TABSTOP, IDC_SET_DEFLECTION_START, dp(78), y,
-           dp(64), dp(24));
-  addChild(page, L"STATIC", L"数量", 0, SS_LEFT, 0, dp(150), y + dp(4), dp(36), dp(20));
-  addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_SET_DEFLECTION_COUNT,
-           dp(188), y, dp(56), dp(24));
-  addChild(page, L"STATIC", L"数据类型", 0, SS_LEFT, 0, dp(252), y + dp(4), dp(64), dp(20));
-  HWND dataType = addChild(page, L"COMBOBOX", L"", WS_EX_CLIENTEDGE, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-                           IDC_SET_DEFLECTION_DATATYPE, dp(318), y, dp(110), dp(160));
-  for (const wchar_t* item : {L"int16", L"uint16", L"int32", L"uint32", L"float32"}) {
-    SendMessageW(dataType, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
-  }
-  y += dp(34);
-
-  addChild(page, L"STATIC", L"字节序", 0, SS_LEFT, 0, 0, y + dp(4), dp(48), dp(20));
-  HWND byteOrder = addChild(page, L"COMBOBOX", L"", WS_EX_CLIENTEDGE, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-                            IDC_SET_DEFLECTION_BYTEORDER, dp(50), y, dp(96), dp(120));
-  for (const wchar_t* item : {L"ABCD", L"CDAB", L"BADC", L"DCBA"}) {
-    SendMessageW(byteOrder, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
-  }
-  addChild(page, L"STATIC", L"单位换算", 0, SS_LEFT, 0, dp(158), y + dp(4), dp(64), dp(20));
-  HWND scale = addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_AUTOHSCROLL | WS_TABSTOP, IDC_SET_DEFLECTION_SCALE,
-                        dp(224), y, dp(56), dp(24));
-  SendMessageW(scale, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"1"));
-  addChild(page, L"STATIC", L"轮询", 0, SS_LEFT, 0, dp(292), y + dp(4), dp(36), dp(20));
-  addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_SET_DEFLECTION_POLL,
-           dp(330), y, dp(56), dp(24));
-  addChild(page, L"STATIC", L"毫秒", 0, SS_LEFT, 0, dp(392), y + dp(4), dp(36), dp(20));
-  y += dp(34);
-
-  addChild(page, L"STATIC", L"应答超时", 0, SS_LEFT, 0, 0, y + dp(4), dp(64), dp(20));
-  addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_SET_DEFLECTION_TIMEOUT,
+  addChild(page, L"STATIC", L"历史序号", 0, SS_LEFT, 0, 0, y + dp(4), dp(64), dp(20));
+  addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_SET_DEFLECTION_INDEX,
            dp(68), y, dp(56), dp(24));
-  addChild(page, L"STATIC", L"毫秒", 0, SS_LEFT, 0, dp(128), y + dp(4), dp(36), dp(20));
-  addChild(page, L"BUTTON", L"自动填入当前挠度任务", 0, BS_AUTOCHECKBOX | WS_TABSTOP, IDC_SET_DEFLECTION_AUTOATTACH,
-           dp(172), y, width - dp(172), dp(24));
+  addChild(page, L"STATIC", L"测点", 0, SS_LEFT, 0, dp(138), y + dp(4), dp(36), dp(20));
+  HWND point = addChild(page, L"COMBOBOX", L"", WS_EX_CLIENTEDGE, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
+                        IDC_SET_DEFLECTION_POINT, dp(178), y, dp(166), dp(180));
+  SendMessageW(point, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"全部测点（取最不利）"));
+  for (int i = 1; i <= 7; ++i) {
+    std::wstring label = L"第 " + std::to_wstring(i) + L" 点";
+    SendMessageW(point, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+  }
   y += dp(34);
 
-  addChild(page, L"STATIC", L"字段映射", 0, SS_LEFT, 0, 0, y + dp(4), dp(64), dp(20));
-  HWND mapping = addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_AUTOHSCROLL | WS_TABSTOP,
-                          IDC_SET_DEFLECTION_MAPPING, dp(68), y, width - dp(68), dp(24));
-  SendMessageW(mapping, EM_SETCUEBANNER, TRUE,
-               reinterpret_cast<LPARAM>(L"span=0;deflection=2:float32;residual_deflection=4:float32"));
-  y += dp(26);
-  addChild(page, L"STATIC", L"采集项=偏移[:类型]，多条用 ; 分开；类型省略时用上面的数据类型。", 0, SS_LEFT, 0,
-           dp(68), y, width - dp(68), dp(20));
-  y += dp(30);
+  addChild(page, L"STATIC", L"测量跨距", 0, SS_LEFT, 0, 0, y + dp(4), dp(76), dp(20));
+  HWND span = addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_AUTOHSCROLL | WS_TABSTOP, IDC_SET_DEFLECTION_SPAN,
+                       dp(78), y, dp(64), dp(24));
+  SendMessageW(span, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"500"));
+  addChild(page, L"STATIC", L"mm（设备不提供，提交时填入；0 = 不填）", 0, SS_LEFT, 0, dp(148), y + dp(4),
+           width - dp(148), dp(20));
+  y += dp(34);
+
+  addChild(page, L"STATIC", L"轮询", 0, SS_LEFT, 0, 0, y + dp(4), dp(36), dp(20));
+  addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_SET_DEFLECTION_POLL,
+           dp(38), y, dp(56), dp(24));
+  addChild(page, L"STATIC", L"毫秒", 0, SS_LEFT, 0, dp(96), y + dp(4), dp(36), dp(20));
+  addChild(page, L"STATIC", L"应答超时", 0, SS_LEFT, 0, dp(136), y + dp(4), dp(64), dp(20));
+  addChild(page, L"EDIT", L"", WS_EX_CLIENTEDGE, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_SET_DEFLECTION_TIMEOUT,
+           dp(204), y, dp(56), dp(24));
+  addChild(page, L"STATIC", L"毫秒", 0, SS_LEFT, 0, dp(262), y + dp(4), dp(36), dp(20));
+  addChild(page, L"BUTTON", L"自动填入当前挠度任务", 0, BS_AUTOCHECKBOX | WS_TABSTOP, IDC_SET_DEFLECTION_AUTOATTACH,
+           dp(310), y, width - dp(310), dp(24));
+  y += dp(36);
 
   addChild(page, L"STATIC", L"", 0, SS_LEFT | SS_ENDELLIPSIS, IDC_SET_DEFLECTION_STATUS, 0, y, width, dp(20));
   y += dp(22);
   addChild(page, L"STATIC", L"最近读取：", 0, SS_LEFT | SS_ENDELLIPSIS, IDC_SET_DEFLECTION_LAST, 0, y, width, dp(20));
   y += dp(26);
 
-  int buttonW = dp(150);
-  addChild(page, L"BUTTON", L"测试连接", 0, BS_PUSHBUTTON | WS_TABSTOP, IDC_SET_DEFLECTION_TEST_CONNECT, 0, y, dp(100),
+  addChild(page, L"BUTTON", L"测试连接", 0, BS_PUSHBUTTON | WS_TABSTOP, IDC_SET_DEFLECTION_TEST_CONNECT, 0, y, dp(96),
            dp(30));
   addChild(page, L"BUTTON", L"打开挠度仪测试…", 0, BS_PUSHBUTTON | WS_TABSTOP, IDC_SET_DEFLECTION_TEST_WINDOW,
-           dp(108), y, buttonW, dp(30));
+           dp(104), y, dp(146), dp(30));
+  addChild(page, L"BUTTON", L"模拟发送数据", 0, BS_PUSHBUTTON | WS_TABSTOP, IDC_SET_DEFLECTION_SIMULATE, dp(258), y,
+           dp(116), dp(30));
   y += dp(38);
 
-  int noteH = std::max(dp(54), height - y - dp(4));
+  int noteH = std::max(dp(66), height - y - dp(4));
   addChild(page, L"STATIC",
-           L"挠度仪作为 Modbus TCP 从站，程序按「轮询」间隔读寄存器，按字段映射换算后自动填入当前挠度任务。\r\n"
-           L"仪表返回 µm 时把单位换算填 0.001；32 位值按仪表手册选字节序（ABCD / CDAB / BADC / DCBA）。\r\n"
-           L"调试时点「测试连接」或打开测试窗口，可看到原始寄存器值和解析结果；日志只记事件，不记测量值。",
+           L"功能码 04：摘要 256 起 32 字，历史第 n 笔 400+112×(n−1)（n=1 最新），每笔 112 字。\r\n"
+           L"程序先读摘要取历史代次，再读一笔并复核摘要，确认历史未在更新后解析七点最大值/最小值（0.001 mm）。\r\n"
+           L"默认「挠度」取七点最大值的最大值，「残余挠度」取七点最小值的最大值；没有设备时点「模拟发送数据」验证界面和提交。",
            0, SS_LEFT, 0, 0, y, width, noteH);
 }
 
@@ -2820,11 +2763,11 @@ void buildAndonPage(HWND page) {
   addChild(page, L"STATIC", L"秒（2–3600，建议 5 秒）", 0, SS_LEFT, 0, dp(140), y + dp(4), width - dp(140), dp(20));
   y += dp(26) + dp(12);
 
-  int groupH = dp(116);
+  int groupH = dp(128);
   addChild(page, L"BUTTON", L"当前状态", 0, BS_GROUPBOX, 0, 0, y, width, groupH);
   addChild(page, L"STATIC", L"○ 未知", 0, SS_LEFT | SS_CENTERIMAGE, IDC_SET_ANDON_SWATCH, dp(10), y + dp(22), dp(84),
            dp(24));
-  addChild(page, L"STATIC", L"", 0, SS_LEFT, IDC_SET_ANDON_STATE, dp(100), y + dp(22), width - dp(110), dp(84));
+  addChild(page, L"STATIC", L"", 0, SS_LEFT, IDC_SET_ANDON_STATE, dp(100), y + dp(22), width - dp(110), dp(96));
   y += groupH + dp(8);
 
   addChild(page, L"BUTTON", L"立即查询", 0, BS_PUSHBUTTON | WS_TABSTOP, IDC_SET_ANDON_NOW, 0, y, dp(110), dp(28));
@@ -2832,10 +2775,10 @@ void buildAndonPage(HWND page) {
            width - dp(120), dp(18));
   y += dp(28) + dp(12);
 
-  int deviceH = dp(156);
+  int deviceH = dp(144);
   addChild(page, L"BUTTON", L"安灯设备", 0, BS_GROUPBOX, 0, 0, y, width, deviceH);
-  addChild(page, L"STATIC", L"", 0, SS_LEFT, IDC_SET_ANDON_DEVICE, dp(10), y + dp(20), width - dp(20), dp(52));
-  int buttonY = y + dp(78);
+  addChild(page, L"STATIC", L"", 0, SS_LEFT, IDC_SET_ANDON_DEVICE, dp(10), y + dp(20), width - dp(20), dp(46));
+  int buttonY = y + dp(72);
   int buttonGap = dp(6);
   int buttonW = (width - dp(20) - buttonGap * 4) / 5;
   addChild(page, L"BUTTON", L"重新检测", 0, BS_PUSHBUTTON | WS_TABSTOP, IDC_SET_ANDON_DETECT, dp(10), buttonY, buttonW,
@@ -2878,8 +2821,8 @@ void buildSettings(HWND hwnd) {
   if (!g_settingsTab) return;
   SendMessageW(g_settingsTab, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
 
-  const wchar_t* titles[9] = {L"通用", L"串口设备", L"内窥镜", L"安灯", L"相机", L"条码", L"三坐标仪",
-                              L"挠度仪", L"模拟采集任务"};
+  const wchar_t* titles[9] = {L"通用", L"串口设备", L"内窥镜", L"相机", L"条码", L"三坐标仪",
+                              L"挠度仪", L"模拟采集任务", L"安灯"};
   for (int i = 0; i < 9; ++i) {
     TCITEMW item{};
     item.mask = TCIF_TEXT;
@@ -2912,22 +2855,24 @@ void buildSettings(HWND hwnd) {
         buildEndoscopePage(g_settingsPages[i]);
         break;
       case 3:
-        buildAndonPage(g_settingsPages[i]);
-        break;
-      case 4:
         buildCameraPage(g_settingsPages[i]);
         break;
-      case 5:
+      case 4:
         buildBarcodePage(g_settingsPages[i]);
         break;
-      case 6:
+      case 5:
         buildCmmPage(g_settingsPages[i]);
         break;
-      case 7:
+      case 6:
         buildDeflectionPage(g_settingsPages[i]);
         break;
-      default:
+      case 7:
         buildSimulatedPage(g_settingsPages[i]);
+        break;
+      case 8:
+        buildAndonPage(g_settingsPages[i]);
+        break;
+      default:
         break;
     }
   }
@@ -3076,27 +3021,18 @@ DeflectionConfig deflectionConfigFromUi() {
   if (!portText.empty()) config.port = _wtoi(portText.c_str());
   std::wstring unitText = settingsText(IDC_SET_DEFLECTION_UNIT);
   if (!unitText.empty()) config.unitId = _wtoi(unitText.c_str());
-  if (HWND combo = settingsItem(IDC_SET_DEFLECTION_FUNCTION)) {
+  if (HWND combo = settingsItem(IDC_SET_DEFLECTION_SOURCE)) {
     int index = static_cast<int>(SendMessageW(combo, CB_GETCURSEL, 0, 0));
-    config.function = index == 1 ? 4 : 3;
+    config.source = index == 1 ? "current" : "history";
   }
-  std::wstring startText = settingsText(IDC_SET_DEFLECTION_START);
-  if (!startText.empty()) config.startRegister = _wtoi(startText.c_str());
-  std::wstring countText = settingsText(IDC_SET_DEFLECTION_COUNT);
-  if (!countText.empty()) config.registerCount = _wtoi(countText.c_str());
-  if (HWND combo = settingsItem(IDC_SET_DEFLECTION_DATATYPE)) {
-    static const wchar_t* kTypes[5] = {L"int16", L"uint16", L"int32", L"uint32", L"float32"};
+  std::wstring indexText = settingsText(IDC_SET_DEFLECTION_INDEX);
+  if (!indexText.empty()) config.historyIndex = _wtoi(indexText.c_str());
+  if (HWND combo = settingsItem(IDC_SET_DEFLECTION_POINT)) {
     int index = static_cast<int>(SendMessageW(combo, CB_GETCURSEL, 0, 0));
-    if (index >= 0 && index < 5) config.dataType = wideToUtf8(kTypes[index]);
+    if (index >= 0 && index <= 7) config.pointIndex = index;
   }
-  if (HWND combo = settingsItem(IDC_SET_DEFLECTION_BYTEORDER)) {
-    static const wchar_t* kOrders[4] = {L"ABCD", L"CDAB", L"BADC", L"DCBA"};
-    int index = static_cast<int>(SendMessageW(combo, CB_GETCURSEL, 0, 0));
-    if (index >= 0 && index < 4) config.byteOrder = wideToUtf8(kOrders[index]);
-  }
-  std::wstring scaleText = settingsText(IDC_SET_DEFLECTION_SCALE);
-  if (!scaleText.empty()) config.scale = _wtof(scaleText.c_str());
-  config.mapping = wideToUtf8(settingsText(IDC_SET_DEFLECTION_MAPPING));
+  std::wstring spanText = settingsText(IDC_SET_DEFLECTION_SPAN);
+  if (!spanText.empty()) config.spanMm = _wtof(spanText.c_str());
   std::wstring pollText = settingsText(IDC_SET_DEFLECTION_POLL);
   if (!pollText.empty()) config.pollMs = _wtoi(pollText.c_str());
   std::wstring timeoutText = settingsText(IDC_SET_DEFLECTION_TIMEOUT);
@@ -3116,7 +3052,8 @@ void saveSettingsFrom(HWND hwnd) {
     int pollSeconds = pollText.empty() ? 0 : _wtoi(pollText.c_str());
     std::string code;
     std::string message;
-    if (!g_andon->applySettings(andonEnabled, wideToUtf8(settingsText(IDC_SET_ANDON_URL)), pollSeconds, code, message)) {
+    if (!g_andon->applySettings(andonEnabled, wideToUtf8(settingsText(IDC_SET_ANDON_URL)), pollSeconds,
+                                wideToUtf8(settingsText(IDC_SET_WORKSTATION)), code, message)) {
       if (status) SetWindowTextW(status, utf8ToWide(message).c_str());
       return;
     }
@@ -3348,19 +3285,19 @@ LRESULT CALLBACK settingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         std::string host = wideToUtf8(settingsText(IDC_SET_DEFLECTION_HOST));
         int port = _wtoi(settingsText(IDC_SET_DEFLECTION_PORT).c_str());
         int unitId = _wtoi(settingsText(IDC_SET_DEFLECTION_UNIT).c_str());
-        int function = 3;
-        if (HWND combo = settingsItem(IDC_SET_DEFLECTION_FUNCTION)) {
-          function = SendMessageW(combo, CB_GETCURSEL, 0, 0) == 1 ? 4 : 3;
+        std::string source = "history";
+        if (HWND combo = settingsItem(IDC_SET_DEFLECTION_SOURCE)) {
+          source = SendMessageW(combo, CB_GETCURSEL, 0, 0) == 1 ? "current" : "history";
         }
-        int startRegister = _wtoi(settingsText(IDC_SET_DEFLECTION_START).c_str());
-        int registerCount = _wtoi(settingsText(IDC_SET_DEFLECTION_COUNT).c_str());
+        int historyIndex = _wtoi(settingsText(IDC_SET_DEFLECTION_INDEX).c_str());
+        if (historyIndex <= 0) historyIndex = 1;
         int timeoutMs = _wtoi(settingsText(IDC_SET_DEFLECTION_TIMEOUT).c_str());
-        if (timeoutMs <= 0) timeoutMs = 1000;
+        if (timeoutMs <= 0) timeoutMs = 1500;
         if (HWND status = settingsItem(IDC_SET_STATUS)) SetWindowTextW(status, L"正在连接挠度仪…");
-        std::thread([host, port, unitId, function, startRegister, registerCount, timeoutMs] {
+        std::thread([host, port, unitId, source, historyIndex, timeoutMs] {
           std::string message;
-          bool ok = g_deflection && g_deflection->probe(host, port, unitId, function, startRegister, registerCount,
-                                                        timeoutMs, message);
+          bool ok = g_deflection &&
+                    g_deflection->probe(host, port, unitId, source, historyIndex, timeoutMs, message);
           auto* text = new std::wstring(utf8ToWide(message));
           HWND target = g_settings;
           if (!target || !PostMessageW(target, WM_APP_DEFLECTION_MESSAGE, ok ? 1 : 0,
@@ -3370,6 +3307,14 @@ LRESULT CALLBACK settingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         }).detach();
       } else if (LOWORD(wParam) == IDC_SET_DEFLECTION_TEST_WINDOW) {
         openDeflectionTest();
+      } else if (LOWORD(wParam) == IDC_SET_DEFLECTION_SIMULATE) {
+        std::string code;
+        std::string message;
+        bool ok = g_deflection && g_deflection->simulateRecord(code, message);
+        if (HWND status = settingsItem(IDC_SET_STATUS)) {
+          SetWindowTextW(status, utf8ToWide(ok ? message : ("模拟失败：" + message)).c_str());
+        }
+        refreshDeflectionUi();
       } else if (LOWORD(wParam) == IDC_SET_SIM_ENDO) {
         createSimulatedTaskFromSettings("endoscope", L"内窥镜");
       } else if (LOWORD(wParam) == IDC_SET_SIM_CMM) {
@@ -3699,6 +3644,11 @@ std::wstring deflectionTestSummary() {
   if (!g_deflection) return L"挠度仪服务未初始化。";
   nlohmann::json status = g_deflection->statusJson(1);
   nlohmann::json config = status.value("config", nlohmann::json::object());
+  auto mm = [](double value) {
+    wchar_t buffer[64];
+    swprintf_s(buffer, L"%.3f", value);
+    return std::wstring(buffer);
+  };
   std::wstring text;
   if (!g_deflTestNotice.empty()) text += L"提示：" + g_deflTestNotice + L"\r\n";
   text += L"状态：";
@@ -3714,36 +3664,71 @@ std::wstring deflectionTestSummary() {
   std::string localAddress = status.value("localAddress", std::string());
   if (!localAddress.empty()) text += L" · 本机 " + utf8ToWide(localAddress);
   text += L"\r\n";
-  int function = config.value("function", 3);
-  text += L"读取：" + std::wstring(function == 4 ? L"输入寄存器（04）" : L"保持寄存器（03）") +
-          L" · 从站 " + std::to_wstring(config.value("unitId", 1)) +
-          L" · 起始 " + std::to_wstring(config.value("startRegister", 0)) +
-          L" · 数量 " + std::to_wstring(config.value("registerCount", 0)) + L"\r\n";
+
+  bool current = config.value("source", std::string("history")) == "current";
+  text += L"读取：" + std::wstring(current ? L"当前测量（288 起）" : L"最新历史（400 起）") + L" · 从站 " +
+          std::to_wstring(config.value("unitId", 1)) + L" · 历史序号 " +
+          std::to_wstring(config.value("historyIndex", 1)) + L" · 测点 ";
+  int pointIndex = config.value("pointIndex", 0);
+  text += pointIndex == 0 ? std::wstring(L"全部（取最不利）") : (L"第 " + std::to_wstring(pointIndex) + L" 点");
+  text += L"\r\n";
   text += L"轮询 " + std::to_wstring(config.value("pollMs", 0)) + L" 毫秒 · 超时 " +
-          std::to_wstring(config.value("timeoutMs", 0)) + L" 毫秒 · 类型 " +
-          utf8ToWide(config.value("dataType", std::string())) + L" · 字节序 " +
-          utf8ToWide(config.value("byteOrder", std::string())) + L"\r\n";
-  std::string mapping = config.value("mapping", std::string());
-  text += L"字段映射：" + (mapping.empty() ? std::wstring(L"（未配置）") : utf8ToWide(mapping)) + L"\r\n";
-  std::string parsed;
-  if (status.contains("lastValues") && status["lastValues"].is_object() && !status["lastValues"].empty()) {
-    for (auto it = status["lastValues"].begin(); it != status["lastValues"].end(); ++it) {
-      if (!parsed.empty()) parsed += "，";
-      char buffer[64];
-      std::snprintf(buffer, sizeof(buffer), "%g", it.value().get<double>());
-      parsed += it.key() + std::string("=") + buffer;
-    }
+          std::to_wstring(config.value("timeoutMs", 0)) + L" 毫秒 · 跨距 " +
+          mm(config.value("spanMm", 0.0)) + L" mm\r\n";
+
+  if (status.contains("lastSummary") && status["lastSummary"].is_object()) {
+    const auto& summary = status["lastSummary"];
+    text += L"摘要：历史 " + std::to_wstring(summary.value("historyCount", 0)) + L" 笔 · 代次 " +
+            std::to_wstring(summary.value("generation", 0)) + L" · 最新记录 " +
+            std::to_wstring(summary.value("newestRecordNo", 0)) + L" · 最旧 " +
+            std::to_wstring(summary.value("oldestRecordNo", 0));
+    unsigned int flags = summary.value("flags", 0u);
+    if (flags != 0) text += L" · 标志 0x" + std::to_wstring(flags);
+    text += L"\r\n";
+  } else {
+    text += L"摘要：还没有读到\r\n";
   }
-  text += L"最近：";
-  text += parsed.empty() ? std::wstring(L"还没有读到测量值") : utf8ToWide(parsed);
-  text += L" · 已读 " + std::to_wstring(status.value("frameCount", 0)) + L" 帧";
-  std::string lastFrameAt = status.value("lastFrameAt", std::string());
-  if (!lastFrameAt.empty()) text += L"（" + utf8ToWide(lastFrameAt) + L"）";
-  text += L"\r\n寄存器：";
-  std::string registers = status.value("lastRegisterText", std::string());
-  text += registers.empty() ? std::wstring(L"—") : utf8ToWide(registers);
+
+  if (status.contains("lastRecord") && status["lastRecord"].is_object()) {
+    const auto& record = status["lastRecord"];
+    int result = record.value("overallResult", 0);
+    std::wstring resultText = result == 1 ? L"PASS" : (result == 2 ? L"FAIL" : L"未判");
+    int recordStatus = record.value("status", 0);
+    std::wstring statusText = recordStatus == 2 ? L"正常封存" : (recordStatus == 1 ? L"进行中" :
+                               (recordStatus == 3 ? L"异常保留" : L"无记录"));
+    text += L"记录 " + std::to_wstring(record.value("recordNo", 0)) + L" · " + resultText + L" · " + statusText +
+            L" · 产品 " + utf8ToWide(record.value("product", std::string())) + L" · 人员 " +
+            utf8ToWide(record.value("operator", std::string())) + L"\r\n";
+    text += L"时间：" + utf8ToWide(record.value("startTime", std::string())) + L" → " +
+            utf8ToWide(record.value("endTime", std::string())) + L" · 限值 " +
+            mm(record.value("lowerLimit", 0.0)) + L"–" + mm(record.value("upperLimit", 0.0)) + L" mm\r\n";
+    text += L"测点   最大值    最小值    极差     采样     结果\r\n";
+    if (record.contains("points") && record["points"].is_array()) {
+      for (const auto& point : record["points"]) {
+        int pointResult = point.value("result", 0);
+        std::wstring pointResultText = pointResult == 1 ? L"PASS" : (pointResult == 2 ? L"FAIL" : L"未判");
+        text += L" " + std::to_wstring(point.value("index", 0)) + L"     " + mm(point.value("max", 0.0)) +
+                L"    " + mm(point.value("min", 0.0)) + L"    " + mm(point.value("range", 0.0)) + L"    " +
+                std::to_wstring(point.value("samples", 0)) + L"    " + pointResultText + L"\r\n";
+      }
+    }
+    if (status.contains("lastValues") && status["lastValues"].is_object()) {
+      const auto& values = status["lastValues"];
+      text += L"计算：挠度 ";
+      text += values.contains("deflection") ? mm(values["deflection"].get<double>()) : std::wstring(L"—");
+      text += L" mm · 残余 ";
+      text += values.contains("residual_deflection") ? mm(values["residual_deflection"].get<double>())
+                                                     : std::wstring(L"—");
+      text += L" mm";
+      if (values.contains("span")) text += L" · 跨距 " + mm(values["span"].get<double>()) + L" mm";
+      text += L"\r\n";
+    }
+  } else {
+    text += L"记录：还没有读到\r\n";
+  }
+
   std::string lastError = status.value("lastError", std::string());
-  if (!lastError.empty()) text += L"\r\n最近错误：" + utf8ToWide(lastError);
+  if (!lastError.empty()) text += L"最近错误：" + utf8ToWide(lastError);
   return text;
 }
 
@@ -3773,24 +3758,26 @@ int layoutDeflectionTest(HWND hwnd) {
   int margin = dp(16);
   int contentW = std::max(dp(260), width - margin * 2);
   int y = margin;
-  addChild(hwnd, L"STATIC", L"", 0, SS_LEFT, IDC_DEFL_SUMMARY, margin, y, contentW, dp(160));
-  y += dp(164);
+  addChild(hwnd, L"STATIC", L"", 0, SS_LEFT, IDC_DEFL_SUMMARY, margin, y, contentW, dp(320));
+  y += dp(324);
   int buttonRow = dp(38);
-  int logH = std::max(dp(120), height - y - buttonRow * 2 - margin - dp(12));
+  int logH = std::max(dp(100), height - y - buttonRow * 2 - margin - dp(12));
   addChild(hwnd, L"EDIT", L"", WS_EX_CLIENTEDGE,
            ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, IDC_DEFL_LOG, margin, y, contentW,
            logH);
   y += logH + dp(8);
 
   int gap = dp(8);
-  int quarter = (contentW - gap * 3) / 4;
-  addChild(hwnd, L"BUTTON", L"立即读取", 0, BS_PUSHBUTTON | WS_TABSTOP, IDC_DEFL_READ, margin, y, quarter, dp(30));
-  addChild(hwnd, L"BUTTON", L"重新连接", 0, BS_PUSHBUTTON | WS_TABSTOP, IDC_DEFL_RECONNECT, margin + quarter + gap, y,
-           quarter, dp(30));
+  int fifth = (contentW - gap * 4) / 5;
+  addChild(hwnd, L"BUTTON", L"立即读取", 0, BS_PUSHBUTTON | WS_TABSTOP, IDC_DEFL_READ, margin, y, fifth, dp(30));
+  addChild(hwnd, L"BUTTON", L"模拟一帧", 0, BS_PUSHBUTTON | WS_TABSTOP, IDC_DEFL_SIMULATE, margin + fifth + gap, y,
+           fifth, dp(30));
+  addChild(hwnd, L"BUTTON", L"重新连接", 0, BS_PUSHBUTTON | WS_TABSTOP, IDC_DEFL_RECONNECT,
+           margin + (fifth + gap) * 2, y, fifth, dp(30));
   addChild(hwnd, L"BUTTON", L"清空记录", 0, BS_PUSHBUTTON | WS_TABSTOP, IDC_DEFL_CLEAR,
-           margin + (quarter + gap) * 2, y, quarter, dp(30));
+           margin + (fifth + gap) * 3, y, fifth, dp(30));
   addChild(hwnd, L"BUTTON", L"关闭", 0, BS_PUSHBUTTON | WS_TABSTOP, IDC_DEFL_CLOSE,
-           margin + (quarter + gap) * 3, y, contentW - (quarter + gap) * 3, dp(30));
+           margin + (fifth + gap) * 4, y, contentW - (fifth + gap) * 4, dp(30));
   return y + dp(30) + margin;
 }
 
@@ -3856,6 +3843,12 @@ LRESULT CALLBACK deflectionTestProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             delete text;
           }
         }).detach();
+      } else if (LOWORD(wParam) == IDC_DEFL_SIMULATE) {
+        std::string code;
+        std::string message;
+        bool ok = g_deflection && g_deflection->simulateRecord(code, message);
+        g_deflTestNotice = (ok ? L"模拟成功：" : L"模拟失败：") + utf8ToWide(message);
+        refreshDeflectionTest(hwnd);
       } else if (LOWORD(wParam) == IDC_DEFL_RECONNECT) {
         if (g_deflection) g_deflection->refresh();
         g_deflTestNotice = L"已按当前保存的配置重新连接。";
@@ -3907,8 +3900,8 @@ void openDeflectionTest() {
   }
   RECT work{};
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-  int width = dp(760);
-  int height = dp(660);
+  int width = dp(820);
+  int height = dp(800);
   int x = work.left + std::max(0, (static_cast<int>(work.right - work.left) - width) / 2);
   int y = work.top + std::max(0, (static_cast<int>(work.bottom - work.top) - height) / 2);
   DWORD exStyle = WS_EX_APPWINDOW;

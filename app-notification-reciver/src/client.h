@@ -34,6 +34,7 @@ struct CallItem {
 struct PollSnapshot {
   int seq = 0;
   std::string error;
+  std::string notice;
   std::string displayName;
   std::vector<CallItem> openItems;
   std::vector<std::string> freshIds;

@@ -4,7 +4,7 @@
  * 请求：limit + skip（page 由网关换算；BFF 对外可收 page/pageSize）
  * 响应：{ items, pagination: { total, page, pageSize, totalPages, hasNext } }
  */
-import type { FindResult } from '@ips/shared';
+import type { FindResult } from '@fmms/shared/ips';
 
 export interface PageParams {
   limit: number;

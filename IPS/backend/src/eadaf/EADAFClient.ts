@@ -17,7 +17,7 @@
  * - 实体字段为 camelCase（scheduling / capacity / craft 模板 / analytics / monitor 为 snake_case）
  */
 import { config } from '../config/env.js';
-import type { EadafEnvelope, FindParams, FindResult, UpdateResult } from '@ips/shared';
+import type { EadafEnvelope, FindParams, FindResult, UpdateResult } from '@fmms/shared/ips';
 
 const TOKEN_REFRESH_LEAD_MS = 5 * 60 * 1000; // 过期前 5 分钟刷新
 

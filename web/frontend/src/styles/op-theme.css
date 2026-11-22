@@ -144,22 +144,29 @@
   font-size: var(--op-font-lg);
 }
 
-.op-call-status-btn.is-sent {
+/* 顶栏呼叫灯：颜色与安灯一致（未接受按类型红/黄，已接受绿，没有未结束呼叫=熄灭的暗灰） */
+.op-call-status-btn.is-red {
   color: #fff;
-  background: #d97706;
-  border-color: #d97706;
+  background: #dc2626;
+  border-color: #dc2626;
 }
 
-.op-call-status-btn.is-accepted {
-  color: #fff;
-  background: #2563eb;
-  border-color: #2563eb;
+.op-call-status-btn.is-yellow {
+  color: #3f2d00;
+  background: #facc15;
+  border-color: #facc15;
 }
 
-.op-call-status-btn.is-completed {
+.op-call-status-btn.is-green {
   color: #fff;
   background: #16a34a;
   border-color: #16a34a;
+}
+
+.op-call-status-btn.is-off {
+  color: #8b949e;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .op-back-btn {
@@ -485,6 +492,15 @@
   font-size: var(--op-font-lg);
 }
 
+.op-more-item-code {
+  margin-left: auto;
+  color: var(--op-text-secondary);
+  font-size: var(--op-font-sm);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
 .op-more-item-danger {
   color: #fca5a5;
 }
@@ -698,6 +714,11 @@
   border-top: 1px dashed rgba(148, 163, 184, 0.08);
 }
 
+/* 接受/完成时间固定用普通信息色，不受「紧挨工卡号的第一行提亮」影响 */
+.op-workcard .op-meta-row.op-meta-time {
+  color: #9fb0c7;
+}
+
 .op-progress-bar {
   height: 7px;
   background: rgba(0, 0, 0, 0.45);
@@ -856,11 +877,49 @@
 }
 
 .op-inspect-title {
-  font-size: var(--op-font-lg);
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--op-gap-base);
   margin-bottom: var(--op-gap-sm);
   padding-bottom: var(--op-gap-sm);
   border-bottom: 1px solid var(--op-border-subtle);
+}
+
+/* 左侧：零件序号 + 名称 + 实例编码（编码可复制），超长时省略名称、保留编码 */
+.op-inspect-title-left {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--op-text-primary);
+  font-size: var(--op-font-lg);
+  font-weight: 600;
+}
+
+.op-inspect-code {
+  margin-left: 2px;
+  color: var(--op-text-secondary);
+  font-size: var(--op-font-base);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.op-inspect-copy {
+  margin: 0 1px;
+  color: var(--op-text-secondary) !important;
+  vertical-align: middle;
+}
+
+.op-inspect-copy:hover {
+  color: var(--op-accent-light) !important;
+}
+
+/* 右侧：检测设备名 */
+.op-inspect-device {
+  flex: 0 0 auto;
+  color: var(--op-text-secondary);
+  font-size: var(--op-font-base);
+  font-weight: 400;
+  white-space: nowrap;
 }
 
 /* ---- 合格/不合格标记 ---- */
@@ -875,29 +934,29 @@
 }
 
 /* 故检判定 Radio.button：选中不合格时红色背景 */
-.op-judge-radio.is-unqualified .ant-radio-button-wrapper-checked {
+.op-judge-radio.is-fail .ant-radio-button-wrapper-checked {
   background: var(--op-status-unqualified) !important;
   border-color: var(--op-status-unqualified) !important;
   color: #fff !important;
 }
 
-.op-judge-radio.is-unqualified .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled):hover {
+.op-judge-radio.is-fail .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled):hover {
   background: #ef4444 !important;
   border-color: #ef4444 !important;
   color: #fff !important;
 }
 
-.op-judge-radio.is-unqualified .ant-radio-button-wrapper-checked::before {
+.op-judge-radio.is-fail .ant-radio-button-wrapper-checked::before {
   background-color: var(--op-status-unqualified) !important;
 }
 
-.op-judge-radio.is-qualified .ant-radio-button-wrapper-checked {
+.op-judge-radio.is-pass .ant-radio-button-wrapper-checked {
   background: var(--op-status-qualified) !important;
   border-color: var(--op-status-qualified) !important;
   color: #0d1117 !important;
 }
 
-.op-judge-radio.is-qualified .ant-radio-button-wrapper-checked::before {
+.op-judge-radio.is-pass .ant-radio-button-wrapper-checked::before {
   background-color: var(--op-status-qualified) !important;
 }
 

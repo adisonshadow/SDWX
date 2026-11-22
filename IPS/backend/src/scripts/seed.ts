@@ -12,7 +12,7 @@
  * 用法：pnpm --filter @ips/backend run seed
  */
 import { eadafClient } from '../eadaf/EADAFClient.js';
-import { EADAF_ROUTES } from '@ips/shared';
+import { EADAF_ROUTES } from '@fmms/shared/ips';
 import type {
   Product,
   BopScheme,
@@ -26,7 +26,7 @@ import type {
   WorkCard,
   WbsNode,
   Material,
-} from '@ips/shared';
+} from '@fmms/shared/ips';
 
 const R = EADAF_ROUTES;
 

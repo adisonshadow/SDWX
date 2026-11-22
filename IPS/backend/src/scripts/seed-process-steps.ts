@@ -3,8 +3,8 @@
  * 用法：pnpm --filter @ips/backend exec tsx src/scripts/seed-process-steps.ts
  */
 import { eadafClient } from '../eadaf/EADAFClient.js';
-import { EADAF_ROUTES } from '@ips/shared';
-import type { Material, ProcessOperation } from '@ips/shared';
+import { EADAF_ROUTES } from '@fmms/shared/ips';
+import type { Material, ProcessOperation } from '@fmms/shared/ips';
 
 const R = EADAF_ROUTES;
 

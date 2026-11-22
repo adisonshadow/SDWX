@@ -494,6 +494,7 @@ PollSnapshot ReceiverService::poll() {
   }
 
   std::vector<CallItem> open;
+  int roleSkipped = 0;
   for (const auto& row : logs) {
     std::string status = fieldText(row, {"status"});
     if (status != "sent" && status != "accepted") continue;
@@ -506,14 +507,18 @@ PollSnapshot ReceiverService::poll() {
       }
     }
     if (!type) continue;
-    bool matched = false;
+    // 呼叫类型没配角色视为所有人都收；配了角色则必须和本账号角色有交集。
+    bool matched = type->roleIds.empty();
     for (const auto& role : type->roleIds) {
       if (std::find(roleIds.begin(), roleIds.end(), role) != roleIds.end()) {
         matched = true;
         break;
       }
     }
-    if (!matched) continue;
+    if (!matched) {
+      ++roleSkipped;
+      continue;
+    }
     CallItem item;
     item.id = fieldText(row, {"id"});
     if (item.id.empty()) continue;
@@ -537,6 +542,9 @@ PollSnapshot ReceiverService::poll() {
     open.push_back(item);
   }
   std::sort(open.begin(), open.end(), [](const CallItem& a, const CallItem& b) { return a.callTime > b.callTime; });
+  if (open.empty() && roleSkipped > 0) {
+    snap.notice = "有 " + std::to_string(roleSkipped) + " 条呼叫不属于当前账号的角色，未显示";
+  }
 
   std::string bestSound;
   int bestRank = 0;

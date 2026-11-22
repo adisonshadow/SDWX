@@ -11,10 +11,14 @@ import { Button, Card, Col, Empty, Row, Spin, Table, Tag } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  CheckCircleOutlined,
   ClockCircleOutlined,
+  CloseCircleOutlined,
   ExclamationCircleOutlined,
+  PauseCircleOutlined,
   PlayCircleOutlined,
   ThunderboltOutlined,
+  ToolOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
 import {
@@ -94,9 +98,12 @@ function normalizeLoadItems(raw: unknown, days: number): LoadItem[] {
 const STATUS_COUNTS = [
   { status: 'PENDING_EFFECTIVE', label: '待生效', icon: <ClockCircleOutlined />, color: '#8c8c8c' },
   { status: 'PENDING_ACCEPT', label: '待接受', icon: <ThunderboltOutlined />, color: '#faad14' },
+  { status: 'PENDING_REPAIR', label: '待修理', icon: <ToolOutlined />, color: '#fa8c16' },
   { status: 'REPAIRING', label: '修理中', icon: <PlayCircleOutlined />, color: '#1677ff' },
   { status: 'KIT_SUSPENDED', label: '齐套挂起', icon: <ExclamationCircleOutlined />, color: '#ff4d4f' },
-  { status: 'LOAD_SUSPENDED', label: '负荷挂起', icon: <ExclamationCircleOutlined />, color: '#ff4d4f' },
+  { status: 'LOAD_SUSPENDED', label: '负荷挂起', icon: <PauseCircleOutlined />, color: '#ff4d4f' },
+  { status: 'REPAIR_DONE', label: '已完成', icon: <CheckCircleOutlined />, color: '#52c41a' },
+  { status: 'CANCELLED', label: '已取消', icon: <CloseCircleOutlined />, color: '#8c8c8c' },
 ] as const;
 
 export default function Dashboard() {
@@ -181,7 +188,7 @@ export default function Dashboard() {
       <Spin spinning={countsLoading}>
         <Row gutter={[16, 16]}>
           {STATUS_COUNTS.map((s) => (
-            <Col xs={12} sm={8} md={6} lg={4} key={s.status}>
+            <Col xs={12} sm={8} md={6} lg={3} key={s.status}>
               <StatisticCard
                 statistic={{
                   title: s.label,

@@ -6,9 +6,11 @@
  * PCS 上报已移除 — 由 EADAF Hook 监听数据变更触发，见 docs/PCS上报触发说明.md
  */
 import { Router } from 'express';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, resolveSession } from '../middleware/auth.js';
 import { opHub } from '../ws/opHub.js';
 import * as repo from '../eadaf/repositories.js';
+import * as inventoryService from '../services/inventory.js';
+import { DomainError } from '../errors.js';
 import { eadafClient, EadafError } from '../eadaf/EADAFClient.js';
 import { bffOrigin } from '../utils/publicOrigin.js';
 import {
@@ -43,7 +45,34 @@ function withNumericProgress<T extends { progress?: unknown }>(card: T): T {
   return Number.isFinite(n) ? { ...card, progress: n } : card;
 }
 
-function handleError(res: import('express').Response, e: unknown): void {
+/** 当前操作人 + 用户 access token（串件审批权限校验用，不能用应用令牌） */
+async function actorOf(req: import('express').Request): Promise<{ id?: string; name?: string; token?: string }> {
+  const resolved = await resolveSession(req);
+  return {
+    id: req.user?.user_id ?? req.user?.id,
+    name: req.user?.name ?? req.user?.username,
+    token: resolved?.session.accessToken,
+  };
+}
+
+function handleError(res: import('express').Response, e: unknown): void {  if (e instanceof inventoryService.InventoryError) {
+    res.status(e.status).json({
+      code: e.status,
+      error_code: e.code,
+      message: e.message,
+      data: e.detail ?? null,
+    });
+    return;
+  }
+  if (e instanceof DomainError) {
+    res.status(e.status).json({
+      code: e.status,
+      error_code: e.code,
+      message: e.message,
+      data: e.detail ?? null,
+    });
+    return;
+  }
   if (e instanceof EadafError) {
     res.status(e.httpStatus === 200 ? 500 : e.httpStatus).json({ code: e.code ?? e.httpStatus, message: e.message, data: null });
   } else {
@@ -99,9 +128,12 @@ opRouter.get('/workcards/:id', async (req, res) => {
         ? repo.wbsNodeRepo.get(work_card.wbs_node_id).catch(() => null)
         : Promise.resolve(null),
       repo.inspectionRecordRepo.listByWorkCard(id).then((r) => r.items).catch(() => []),
-      work_card.wbs_node_id
-        ? repo.workStepRepo.listByWbs(work_card.wbs_node_id).then((r) => r.items).catch(() => [])
-        : Promise.resolve([]),
+      // IPS 模型：工卡 → 工序实例 → 工步实例（旧卡没有工序实例时才按 WBS 兜底）
+      work_card.operation_instance_id
+        ? repo.stepInstanceRepo.listByOperation(work_card.operation_instance_id).then((r) => r.items).catch(() => [])
+        : work_card.wbs_node_id
+          ? repo.workStepRepo.listByWbs(work_card.wbs_node_id).then((r) => r.items).catch(() => [])
+          : Promise.resolve([]),
       repo.repairSchemeOfCard(id).catch(() => null),
     ]);
     let inspection_result: InspectionResultData | undefined;
@@ -247,9 +279,17 @@ opRouter.patch('/parts/:partId', async (req, res) => {
 opRouter.get('/work-steps', async (req, res) => {
   try {
     const wbsNodeId = req.query.wbs_node_id as string | undefined;
-    const result = wbsNodeId
-      ? await repo.workStepRepo.listByWbs(wbsNodeId)
-      : await repo.workStepRepo.list({ limit: 200 });
+    const cardId = req.query.card_id as string | undefined;
+    const operationInstanceId = req.query.operation_instance_id as string | undefined;
+    let result;
+    if (operationInstanceId) result = await repo.stepInstanceRepo.listByOperation(operationInstanceId);
+    else if (cardId) {
+      const card = await repo.workCardRepo.get(cardId);
+      result = card?.operation_instance_id
+        ? await repo.stepInstanceRepo.listByOperation(card.operation_instance_id)
+        : { items: [], total: 0 };
+    } else if (wbsNodeId) result = await repo.workStepRepo.listByWbs(wbsNodeId);
+    else result = await repo.workStepRepo.list({ limit: 200 });
     res.json({ code: 200, message: 'success', data: result });
   } catch (e) {
     handleError(res, e);
@@ -264,11 +304,13 @@ opRouter.get('/work-steps', async (req, res) => {
 opRouter.get('/inspection-items', async (req, res) => {
   try {
     const workCardId = req.query.work_card_id as string | undefined;
-    const workStepId = req.query.work_step_id as string | undefined;
+    // IPS 模型：工步实例 id（step_instance_id）；work_step_id 是旧参数名，保留兼容
+    const stepInstanceId =
+      (req.query.step_instance_id as string | undefined) ?? (req.query.work_step_id as string | undefined);
     const partCode = req.query.part_code as string | undefined;
     let result;
     if (workCardId) result = await repo.inspectionItemRepo.listByWorkCard(workCardId);
-    else if (workStepId) result = await repo.inspectionItemRepo.listByWorkStep(workStepId);
+    else if (stepInstanceId) result = await repo.inspectionItemRepo.listByWorkStep(stepInstanceId);
     else if (partCode) result = await repo.inspectionItemRepo.listByPartCode(partCode);
     else result = await repo.inspectionItemRepo.listAll({ limit: 100 });
     res.json({ code: 200, message: 'success', data: result });
@@ -307,8 +349,7 @@ opRouter.get('/call-types', async (_req, res) => {
       .map((row) => ({
         code: String(row.typeCode ?? ''),
         name: String(row.typeName ?? ''),
-        sound_enabled: row.soundEnabled === true,
-        sound_key: row.soundKey ? String(row.soundKey) : '',
+        light_color: row.lightColor === 'red' ? 'red' : 'yellow',
       }));
     res.json({ code: 200, message: 'success', data: { items } });
   } catch (e) {
@@ -325,11 +366,16 @@ opRouter.post('/call', async (req, res) => {
     };
     const callerId = req.user?.user_id ?? req.user?.id ?? 'unknown';
     const callerName = req.user?.name ?? req.user?.username ?? '';
-    let workstationId: string | undefined;
-    if (station_code) {
-      const ws = await repo.workstationRepo.getByCode(station_code);
-      workstationId = ws?.id;
+    // 发起呼叫必须带工位编号：安灯轮询按工位返回本工位的颜色
+    const stationCode = String(station_code ?? '').trim();
+    if (!stationCode) {
+      return res.status(400).json({ code: 400, message: '缺少工位编号 station_code', data: null });
     }
+    const ws = await repo.workstationRepo.getByCode(stationCode);
+    if (!ws?.id) {
+      return res.status(400).json({ code: 400, message: `工位不存在: ${stationCode}`, data: null });
+    }
+    const workstationId = ws.id;
     const now = new Date().toISOString();
     const log = await repo.notificationRepo.create({
       workstation_id: workstationId,
@@ -445,6 +491,10 @@ opRouter.post('/outsource', async (req, res) => {
       quantity?: number;
     };
     const company = outsource_company ?? outsource_party ?? '';
+    // C12：委外单必须挂真实工卡，不再用占位 UUID
+    if (!source_card_id) {
+      return res.status(400).json({ code: 400, message: '缺少 source_card_id（委外单必须关联工卡）', data: null });
+    }
     const operatorId = req.user?.user_id ?? req.user?.id;
     const operatorName = req.user?.name ?? req.user?.username;
     const codes = part_codes?.length ? part_codes : part_code ? [part_code] : ['UNKNOWN'];
@@ -577,20 +627,134 @@ opRouter.post('/shortage', async (req, res) => {
 });
 
 // ============ 收发（线边库/出入库）============
-opRouter.get('/inventory', async (_req, res) => {
+
+/** 工位端库存总览：库区 + 结存 + 本卡零件收发状态 + 本卡流水 + 委外单 */
+opRouter.get('/inventory/overview', async (req, res) => {
   try {
-    const result = await repo.lineStockRepo.list();
-    const groups = await Promise.all(
-      result.items.map(async (stock) => {
-        if (!stock.id) return [];
-        const items = await repo.lineStockItemRepo.listByStock(stock.id);
-        return items.items.map((item) => ({ ...item, stock_type: stock.stock_type }));
-      }),
+    const cardId = typeof req.query.card_id === 'string' ? req.query.card_id : '';
+    if (!cardId) return res.status(400).json({ code: 400, message: '缺少 card_id', data: null });
+    const resolved = await resolveSession(req);
+    const data = await inventoryService.buildOverview(cardId, {
+      id: resolved?.session.user.user_id,
+      token: resolved?.session.accessToken,
+    });
+    res.json({ code: 200, message: 'success', data });
+  } catch (e) {
+    handleError(res, e);
+  }
+});
+
+/** 出入库流水（按工卡或全库最近 N 条） */
+opRouter.get('/inventory/transactions', async (req, res) => {
+  try {
+    const cardId = typeof req.query.card_id === 'string' ? req.query.card_id : undefined;
+    const stockType = typeof req.query.stock_type === 'string' ? req.query.stock_type : undefined;
+    const limitRaw = Number.parseInt(String(req.query.limit ?? ''), 10);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 200) : 100;
+    const data = await inventoryService.listTransactions({
+      cardId,
+      stockType: stockType as inventoryService.StockType | undefined,
+      limit,
+    });
+    res.json({ code: 200, message: 'success', data: { items: data, total: data.length } });
+  } catch (e) {
+    handleError(res, e);
+  }
+});
+
+/**
+ * 一次出入库/移库记账。
+ *
+ * 关键约定（勿再退回旧实现）：
+ * - 一笔请求只对应一个零件，禁止把多选拼成一个 partCode；
+ * - 方向由 action 决定，不由中文动作名猜；
+ * - 结存不足、重复登记、处置类型不匹配一律 409，不静默归零；
+ * - 流水写入 workCardId/workCardPartId/reason 等字段，可追溯。
+ */
+opRouter.post('/inventory/transaction', async (req, res) => {
+  try {
+    const body = req.body as {
+      card_id?: string;
+      part_id?: string;
+      action?: string;
+      quantity?: number;
+      stock_type?: string;
+      target_stock_type?: string;
+      part_code?: string;
+      part_name?: string;
+      note?: string;
+      force?: boolean;
+      source_doc_type?: string;
+      source_doc_no?: string;
+    };
+    const action = String(body.action ?? '');
+    if (!(action in inventoryService.RX_ACTIONS)) {
+      return res.status(400).json({ code: 400, message: `不支持的动作: ${action || '(空)'}`, data: null });
+    }
+    if (!body.card_id) return res.status(400).json({ code: 400, message: '缺少 card_id', data: null });
+    const result = await inventoryService.recordMovement(
+      {
+        cardId: body.card_id,
+        partId: body.part_id,
+        action: action as inventoryService.RxAction,
+        quantity: body.quantity,
+        stockType: body.stock_type as inventoryService.StockType | undefined,
+        targetStockType: body.target_stock_type as inventoryService.StockType | undefined,
+        partCode: body.part_code,
+        partName: body.part_name,
+        note: body.note,
+        force: body.force,
+        sourceDocType: body.source_doc_type,
+        sourceDocNo: body.source_doc_no,
+      },
+      await actorOf(req),
     );
     res.json({
       code: 200,
       message: 'success',
-      data: { ...result, stock_items: groups.flat() },
+      data: {
+        transaction: result.transaction,
+        transaction_label: inventoryService.actionLabel(result.transaction.reason),
+        part: result.part,
+        stock_items: result.stock_items,
+      },
+    });
+  } catch (e) {
+    handleError(res, e);
+  }
+});
+
+/** 立库交接：批量登记入立库 + 生成 AGV 转运任务（交接单号写进流水） */
+opRouter.post('/inventory/handover', async (req, res) => {
+  try {
+    const body = req.body as {
+      card_id?: string;
+      part_ids?: string[];
+      station_code?: string;
+      note?: string;
+      force?: boolean;
+    };
+    if (!body.card_id) return res.status(400).json({ code: 400, message: '缺少 card_id', data: null });
+    if (!Array.isArray(body.part_ids) || body.part_ids.length === 0) {
+      return res.status(400).json({ code: 400, message: '请选择要交接的零件', data: null });
+    }
+    const result = await inventoryService.handoverToWarehouse(
+      {
+        cardId: body.card_id,
+        partIds: body.part_ids,
+        stationCode: body.station_code,
+        note: body.note,
+        force: body.force,
+      },
+      await actorOf(req),
+    );
+    res.json({
+      code: 200,
+      message: 'success',
+      data: {
+        task: result.task,
+        transactions: result.movements.map((m) => m.transaction),
+      },
     });
   } catch (e) {
     handleError(res, e);
@@ -598,72 +762,29 @@ opRouter.get('/inventory', async (_req, res) => {
 });
 
 /**
- * 出入库流水 + 库存数量更新。
- *
- * EADAF 的 transaction_type 枚举是 stock_in / stock_out / transfer（不是 inbound/outbound），
- * InventoryTransaction 只是流水，库存数量在 LineStockItem 上，必须同一次请求里改掉，
- * 否则页面上的数量刷新就回退。
+ * 兼容接口：库区 + 结存拍平。
+ * 新页面用 /inventory/overview；保留这个给旧调用方/脚本。
  */
-opRouter.post('/inventory/transaction', async (req, res) => {
+opRouter.get('/inventory', async (_req, res) => {
   try {
-    const {
-      material_code,
-      part_code,
-      part_name,
-      unit,
-      stock_type,
-      stock_id: stockIdInput,
-      card_id,
-      related_barcode,
-      transaction_type: rawType,
-      ...rest
-    } = req.body as Record<string, unknown>;
-
-    const code = (part_code ?? material_code) as string;
-    if (!code) return res.status(400).json({ code: 400, message: '缺少 part_code', data: null });
-
-    const raw = String(rawType ?? '');
-    const txType = raw === 'inbound' ? 'stock_in' : raw === 'outbound' ? 'stock_out' : raw || 'stock_in';
-    if (!['stock_in', 'stock_out', 'transfer'].includes(txType)) {
-      return res.status(400).json({ code: 400, message: `不支持的 transaction_type: ${raw}`, data: null });
-    }
-
-    // 优先用 stock_id；没有就按 stock_type 找对应的线边库
-    let stockId = (stockIdInput as string | undefined) ?? undefined;
-    if (!stockId && stock_type) {
-      const stocks = await repo.lineStockRepo.list({ limit: 100 });
-      stockId = stocks.items.find((s) => s.stock_type === stock_type)?.id;
-    }
-
-    const quantity = Number(rest.quantity ?? 0);
-    const operatorId = req.user?.user_id ?? req.user?.id;
-    const operatorName = req.user?.name ?? req.user?.username;
-
-    const tx = await repo.inventoryTxRepo.create({
-      ...rest,
-      transaction_no: `TX-${Date.now()}`,
-      stock_id: stockId,
-      transaction_type: txType,
-      part_code: code,
-      part_name: part_name as string | undefined,
-      quantity,
-      unit: unit as string | undefined,
-      operator_id: operatorId,
-      operator_name: operatorName,
-      transaction_time: (rest.transaction_time as string) ?? new Date().toISOString(),
-      remark: [related_barcode, card_id, stock_type, unit].filter(Boolean).join(' | ') || undefined,
-    } as Parameters<typeof repo.inventoryTxRepo.create>[0]);
-
-    // 同步库存数量
-    let stockItem = null;
-    if (stockId && quantity > 0) {
-      stockItem = await repo.lineStockItemRepo.adjust(stockId, code, {
-        partName: part_name as string | undefined,
-        delta: txType === 'stock_in' ? quantity : txType === 'stock_out' ? -quantity : 0,
-      });
-    }
-
-    res.json({ code: 200, message: 'success', data: { transaction: tx, stock_item: stockItem } });
+    const stocks = await repo.lineStockRepo.list();
+    const items = await repo.lineStockItemRepo.listAll();
+    const stockById = new Map(stocks.items.filter((s) => s.id).map((s) => [s.id as string, s]));
+    res.json({
+      code: 200,
+      message: 'success',
+      data: {
+        ...stocks,
+        stock_items: items.items
+          .filter((i) => stockById.has(i.stock_id))
+          .map((i) => ({
+            ...i,
+            stock_type: stockById.get(i.stock_id)?.stock_type,
+            stock_code: stockById.get(i.stock_id)?.stock_code,
+            location: stockById.get(i.stock_id)?.location,
+          })),
+      },
+    });
   } catch (e) {
     handleError(res, e);
   }
@@ -702,11 +823,11 @@ opRouter.patch('/tray-slots/:slotId', async (req, res) => {
     };
     const body: Record<string, unknown> = {};
     if (required != null) body.required = required;
-    // EADAF 的 slotStatus 只认 empty / occupied / reserved，且这个字段是**严格校验**的
+    // C10：形迹槽位只用 empty / occupied（不再引入 reserved）
     const status = slotStatus ?? slot_status ?? (filled != null ? (filled ? 'occupied' : 'empty') : undefined);
     if (status != null) {
-      if (!['empty', 'occupied', 'reserved'].includes(status)) {
-        return res.status(400).json({ code: 400, message: `不支持的 slotStatus: ${status}`, data: null });
+      if (!['empty', 'occupied'].includes(status)) {
+        return res.status(400).json({ code: 400, message: `不支持的 slotStatus: ${status}（只允许 empty / occupied）`, data: null });
       }
       body.slotStatus = status;
     }
@@ -777,29 +898,27 @@ opRouter.get('/storage/:objectId/preview', async (req, res) => {
   }
 });
 
-// AGV 转运（写入 EADAF AgvTask）
+// AGV 转运（写入 EADAF AgvTask；带工卡关联，便于按工卡追溯）
 opRouter.post('/agv', async (req, res) => {
   try {
-    const { action, from_station, to_station, card_id, carrier_info } = req.body as {
-      action: 'in' | 'out';
+    const { from_station, to_station, card_id, work_card_id, carrier_info } = req.body as {
+      action?: 'in' | 'out';
       from_station?: string;
       to_station?: string;
       card_id?: string;
+      work_card_id?: string;
       carrier_info?: string;
     };
     if (!from_station) return res.status(400).json({ code: 400, message: '缺少起始工位 from_station', data: null });
-    const now = new Date().toISOString();
     const task = await repo.agvTaskRepo.create({
       taskNo: `AGV-${Date.now()}`,
       fromStation: from_station,
       toStation: to_station ?? from_station,
-      inboundRequestTime: now,
-      outboundRequestTime: action === 'out' ? now : undefined,
-      carrierInfo: carrier_info ?? (card_id ? `work_card:${card_id}` : undefined),
+      workCardId: work_card_id ?? card_id,
       status: 'pending',
     });
     opHub.broadcast({ type: WS_EVENTS.AGV_STATUS, payload: task });
-    res.json({ code: 200, message: 'success', data: task });
+    res.json({ code: 200, message: 'success', data: { ...task, carrier_info } });
   } catch (e) {
     handleError(res, e);
   }

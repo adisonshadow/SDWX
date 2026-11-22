@@ -1,5 +1,7 @@
 # IPS Backend 完善方案
 
+> **历史方案（已归档）**：文中 `@ips/shared` / `IPS/packages/shared` 的目录设想已于 2026-11-22 合并到根 `packages/shared/src/ips`，包名改为 `@fmms/shared/ips`（IPS-040）。本文仅保留当时的实施思路，不再作为目录/依赖依据。
+
 > 制定日期：2026-07-23
 > 背景：基于 EADAF 平台 `apis.json`（152 端点 / 9 模块）、参考项目 `/Volumes/dev/SDQLJ_GJXL/admin/backend`、以及 `docs/` 域模型，系统性完善 `backend`。
 

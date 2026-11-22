@@ -40,6 +40,10 @@ export default function CallModal({
   }, [open]);
 
   const handleSubmit = async () => {
+    if (!stationCode) {
+      message.warning('请先在「切换工位」里选择工位，再发起呼叫');
+      return;
+    }
     setSubmitting(true);
     try {
       await createCall({ call_type: callType, description, station_code: stationCode });

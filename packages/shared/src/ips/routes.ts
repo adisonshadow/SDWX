@@ -1,5 +1,5 @@
 /**
- * @ips/shared — EADAF 业务数据 API routePath 集中管理
+ * @fmms/shared/ips — EADAF 业务数据 API routePath 集中管理
  *
  * routePath 格式：IPS/{module}/{Entity}（对齐 IPS apis.json）。
  * EADAF 操作后缀拼到 routePath 后：/api/v1/data/{routePath}{Op}。

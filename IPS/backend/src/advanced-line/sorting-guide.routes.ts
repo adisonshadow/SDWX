@@ -6,7 +6,7 @@
  */
 import { Router } from 'express';
 import multer from 'multer';
-import { EADAF_ROUTES } from '@ips/shared';
+import { EADAF_ROUTES } from '@fmms/shared/ips';
 import { authenticate } from '../middleware/auth.js';
 import { eadafClient } from '../eadaf/EADAFClient.js';
 import { ok, fail, handleError } from '../lib/response.js';

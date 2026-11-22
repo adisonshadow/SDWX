@@ -1,7 +1,8 @@
+// @refresh reset
 /**
  * OPContext — 主副屏共享状态
  *
- * 持有：当前工位类型、选中工卡、选中零件、副屏标签页等。
+ * 持有：当前工位类型、选中工卡、选中零件、选中工步、副屏标签页等。
  * 主屏修改后通过 BroadcastChannel 广播给副屏。
  */
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
@@ -12,6 +13,8 @@ interface OPState {
   workstationType: WorkstationType | undefined;
   selectedCardId: string | undefined;
   selectedPartId: string | undefined;
+  /** 主屏当前工步（process_step_id），副屏据此只显示该工步的检测项 */
+  selectedStepId: string | undefined;
   secondaryTab: string | undefined;
   /** 副屏窗口是否在线（主屏据此决定是否在「次屏区域」内嵌看板） */
   secondaryOnline: boolean;
@@ -20,6 +23,7 @@ interface OPState {
   setWorkstationType: (t: WorkstationType | undefined) => void;
   setSelectedCardId: (id: string | undefined) => void;
   setSelectedPartId: (id: string | undefined) => void;
+  setSelectedStepId: (id: string | undefined) => void;
   setSecondaryTab: (tab: string | undefined) => void;
   setSecondaryOnline: (online: boolean) => void;
   setRequestRegister: (fn: (() => void) | undefined) => void;
@@ -30,6 +34,8 @@ interface OPState {
   /** 广播切换工位类型（主屏切换后同步副屏） */
   broadcastSwitchStation: (workstationType: WorkstationType | undefined) => void;
   broadcastSelectPart: (partId: string) => void;
+  /** 广播主屏当前工步（副屏据此只显示该工步的检测项） */
+  broadcastSelectStep: (processStepId: string | undefined) => void;
 }
 
 const Ctx = createContext<OPState | null>(null);
@@ -38,6 +44,7 @@ export function OPProvider({ children }: { children: ReactNode }) {
   const [workstationType, setWorkstationType] = useState<WorkstationType | undefined>(undefined);
   const [selectedCardId, setSelectedCardId] = useState<string | undefined>(undefined);
   const [selectedPartId, setSelectedPartId] = useState<string | undefined>(undefined);
+  const [selectedStepId, setSelectedStepId] = useState<string | undefined>(undefined);
   const [secondaryTab, setSecondaryTab] = useState<string | undefined>(undefined);
   const [secondaryOnline, setSecondaryOnline] = useState(false);
   const [requestRegister, setRequestRegisterState] = useState<(() => void) | undefined>(undefined);
@@ -79,17 +86,26 @@ export function OPProvider({ children }: { children: ReactNode }) {
     [broadcast],
   );
 
+  const broadcastSelectStep = useCallback(
+    (processStepId: string | undefined) => {
+      broadcast('selectStep', { processStepId });
+    },
+    [broadcast],
+  );
+
   const value = useMemo<OPState>(
     () => ({
       workstationType,
       selectedCardId,
       selectedPartId,
+      selectedStepId,
       secondaryTab,
       secondaryOnline,
       requestRegister,
       setWorkstationType,
       setSelectedCardId,
       setSelectedPartId,
+      setSelectedStepId,
       setSecondaryTab,
       setSecondaryOnline,
       setRequestRegister,
@@ -97,11 +113,13 @@ export function OPProvider({ children }: { children: ReactNode }) {
       broadcastDeselectCard,
       broadcastSwitchStation,
       broadcastSelectPart,
+      broadcastSelectStep,
     }),
     [
       workstationType,
       selectedCardId,
       selectedPartId,
+      selectedStepId,
       secondaryTab,
       secondaryOnline,
       requestRegister,
@@ -110,6 +128,7 @@ export function OPProvider({ children }: { children: ReactNode }) {
       broadcastDeselectCard,
       broadcastSwitchStation,
       broadcastSelectPart,
+      broadcastSelectStep,
     ],
   );
 

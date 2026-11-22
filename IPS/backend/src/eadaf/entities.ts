@@ -4,9 +4,9 @@
  * 把 URL 段 (module/entity) 映射到合法 routePath，并记录每个实体的业务编号字段，
  * 便于 id 过滤被 EADAF 忽略时按 code 兜底匹配。
  *
- * routePath 与 @ips/shared EADAF_ROUTES 一一对应；此处保持单点维护。
+ * routePath 与 @fmms/shared/ips EADAF_ROUTES 一一对应；此处保持单点维护。
  */
-import { EADAF_ROUTES } from '@ips/shared';
+import { EADAF_ROUTES } from '@fmms/shared/ips';
 
 export interface EntityMeta {
   /** 完整 routePath：IPS/{module}/{Entity} */

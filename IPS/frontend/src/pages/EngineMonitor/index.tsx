@@ -15,7 +15,7 @@ import {
 import { PageContainer, ProCard, StatisticCard } from '@ant-design/pro-components';
 import { Alert, Badge, Button, Empty, List, Space, Table, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
-import { WS_EVENTS, type WsMessage } from '@ips/shared';
+import { WS_EVENTS, type WsMessage } from '@fmms/shared/ips';
 import { useIpsWebSocket } from '@/hooks/useIpsWebSocket';
 import { getEngineStatus, runEngine, type EngineStatus } from '@/services/engine';
 import { listAlerts } from '@/services/monitor';

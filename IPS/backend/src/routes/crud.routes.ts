@@ -14,7 +14,7 @@ import { ENTITY_SCHEMA_META } from '../eadaf/schemaMeta.js';
 import { opHub } from '../ws/opHub.js';
 import { parsePageParams, toListPayload } from '../lib/paging.js';
 import { ok, fail, handleError } from '../lib/response.js';
-import { WS_EVENTS } from '@ips/shared';
+import { WS_EVENTS } from '@fmms/shared/ips';
 
 export const crudRouter = Router();
 crudRouter.use(authenticate);

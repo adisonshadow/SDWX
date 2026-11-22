@@ -1,5 +1,5 @@
 /**
- * @ips/shared — 共享类型定义
+ * @fmms/shared/ips — 共享类型定义
  *
  * 字段命名约定：主业务模块一律 camelCase（与 IPS apis.json 一致）。
  * snake_case 例外模块：scheduling、capacity、craft 模板、analytics、monitor。
@@ -605,6 +605,8 @@ export interface WorkCardPart extends IpsBaseEntity {
   workCardId: string;
   partCode: string;
   partName: string;
+  /** 零件型号（如 A320、B737），显示在检测分节标题 */
+  model?: string | null;
   quantity?: number | null;
   status?: string | null;
   disposalResult?: string | null;
@@ -692,6 +694,8 @@ export interface CallType extends IpsBaseEntity {
   typeCode: string;
   typeName: string;
   enabled?: boolean | null;
+  /** 安灯颜色：red=红灯（需立即处理），yellow=黄灯（需关注） */
+  lightColor?: 'red' | 'yellow' | null;
   soundEnabled?: boolean | null;
   soundKey?: string | null;
   /** JSON 数组，角色 id */

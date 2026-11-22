@@ -1,11 +1,9 @@
 {
-  "version": "2026-11-21",
+  "version": "2026-11-23",
   "contextFields": [
-    { "key": "bizObject", "label": "测量对象" },
-    { "key": "bizRef", "label": "业务引用" },
-    { "key": "part", "label": "零件" },
     { "key": "workCard", "label": "工卡" },
-    { "key": "location", "label": "部位" }
+    { "key": "part", "label": "零件" },
+    { "key": "bizObject", "label": "检测项" }
   ],
   "requirementFields": [
     { "key": "nominal", "label": "公称值" },

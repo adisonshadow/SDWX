@@ -923,6 +923,7 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "workCardId": "string",
       "partCode": "string",
       "partName": "string",
+      "model": "string",
       "quantity": "number",
       "status": "string",
       "disposalResult": "string",
@@ -1188,6 +1189,7 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "typeCode": "string",
       "typeName": "string",
       "enabled": "boolean",
+      "lightColor": "string",
       "soundEnabled": "boolean",
       "soundKey": "string",
       "roleIds": "string"

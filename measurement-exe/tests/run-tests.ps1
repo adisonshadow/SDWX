@@ -156,13 +156,99 @@ while (-not $Shared.stop) {
   [void]$script:modbusPs.BeginInvoke()
 }
 
-# float32 -> 两个大端寄存器（ABCD 顺序）
-function Get-FloatRegisters([single]$Value) {
-  $bytes = [BitConverter]::GetBytes($Value)
-  [Array]::Reverse($bytes)
-  $hi = (([int]$bytes[0]) * 256) + [int]$bytes[1]
-  $lo = (([int]$bytes[2]) * 256) + [int]$bytes[3]
-  return @($hi, $lo)
+# 厂商 20 笔历史协议：写 32 位字段和 ASCII 字段（数组不加类型，才能在调用方原地修改）
+function Write-U32($Registers, [int]$Offset, [uint32]$Value) {
+  $Registers[$Offset] = [int](($Value -shr 16) -band 0xFFFF)
+  $Registers[$Offset + 1] = [int]($Value -band 0xFFFF)
+}
+
+function Write-AsciiField($Registers, [int]$Offset, [int]$Words, [string]$Text) {
+  for ($i = 0; $i -lt $Words; $i++) {
+    $hi = 0
+    $lo = 0
+    if ($i * 2 -lt $Text.Length) { $hi = [int][char]$Text[$i * 2] }
+    if ($i * 2 + 1 -lt $Text.Length) { $lo = [int][char]$Text[$i * 2 + 1] }
+    $Registers[$Offset + $i] = ($hi -shl 8) -bor $lo
+  }
+}
+
+# 造一笔 112 字历史记录（0.001 mm）；默认值取自厂商文档的实机示例。
+function New-DeflectionRecord {
+  param(
+    [uint32]$RecordNo = 4,
+    [uint32]$Generation = 8,
+    [int[]]$Maxima = @(1909, 1915, 1905, 1909, 1926, 1936, 1943),
+    [int[]]$Minima = @(1842, 1836, 1834, 1842, 1872, 1883, 1902),
+    [int]$Status = 2,
+    [int]$Result = 1,
+    [string]$Product = 'SN12345678',
+    [string]$Operator = 'host'
+  )
+  $r = @(0) * 112
+  $r[0] = $Status
+  $r[1] = $Result
+  $r[2] = 127
+  $r[3] = 7
+  Write-U32 $r 4 $RecordNo
+  Write-U32 $r 6 1
+  Write-U32 $r 8 0
+  Write-U32 $r 10 2000
+  $seconds = [uint32](([datetime]::Now - [datetime]'2000-01-01').TotalSeconds)
+  Write-U32 $r 12 $seconds
+  Write-U32 $r 14 $seconds
+  Write-U32 $r 16 0
+  Write-U32 $r 18 $Generation
+  Write-AsciiField $r 20 8 $Product
+  Write-AsciiField $r 28 8 $Operator
+  for ($i = 0; $i -lt 7; $i++) {
+    Write-U32 $r (36 + $i * 2) ([uint32]$Maxima[$i])
+    Write-U32 $r (50 + $i * 2) ([uint32]$Minima[$i])
+    Write-U32 $r (64 + $i * 2) ([uint32]($Maxima[$i] - $Minima[$i]))
+    Write-U32 $r (78 + $i * 2) ([uint32](260 - $i))
+    $r[92 + $i] = 1
+  }
+  $r[99] = 0
+  $r[100] = 7
+  $r[101] = 0
+  return $r
+}
+
+# 造 2640 个寄存器的完整地图：摘要 256/32，历史记录从 400 起每笔 112。
+function New-DeflectionRegisterMap {
+  param([uint32]$Generation = 8, [uint32]$HistoryCount = 4, [uint32]$NewestRecordNo = 4, [uint32]$OldestRecordNo = 1)
+  $map = @(0) * 2640
+  $map[256] = 4454
+  $map[257] = 0x0100
+  $map[258] = 1000
+  $map[259] = 112
+  $map[260] = 20
+  $map[261] = $HistoryCount
+  Write-U32 $map 266 $Generation
+  $map[268] = 0
+  $map[269] = 0
+  Write-U32 $map 274 $NewestRecordNo
+  Write-U32 $map 276 $OldestRecordNo
+  return $map
+}
+
+function Copy-DeflectionRecord($Map, [int]$Base, $Record) {
+  for ($i = 0; $i -lt 112; $i++) { $Map[$Base + $i] = $Record[$i] }
+}
+
+function Get-TaskItemValue([string]$TaskId, [string]$Code) {
+  $view = (Invoke-Api 'GET' "/api/measurement/test/task?taskId=$TaskId" $null).Body | ConvertFrom-Json
+  foreach ($item in @($view.items)) { if ($item.code -eq $Code) { return [double]$item.value } }
+  return $null
+}
+
+function Wait-TaskValue([string]$TaskId, [string]$Code, [double]$Expected, [double]$Tolerance, [int]$Seconds) {
+  $deadline = (Get-Date).AddSeconds($Seconds)
+  while ((Get-Date) -lt $deadline) {
+    $value = Get-TaskItemValue $TaskId $Code
+    if ($null -ne $value -and [math]::Abs($value - $Expected) -le $Tolerance) { return $true }
+    Start-Sleep -Milliseconds 200
+  }
+  return $false
 }
 
 function Fail([string]$detail) {
@@ -387,7 +473,7 @@ try {
   $health = Invoke-Api 'GET' '/api/measurement/health' $null
   Assert-Status $health 200 'health'
   $healthJson = $health.Body | ConvertFrom-Json
-  if ($healthJson.status -ne 'ok' -or $healthJson.standardRevision -ne '2026-11-21') {
+  if ($healthJson.status -ne 'ok' -or $healthJson.standardRevision -ne '2026-11-23') {
     Fail "health body $($health.Body)"
   }
   $before = Invoke-Api 'GET' '/api/measurement/logs' $null
@@ -513,7 +599,7 @@ try {
   if (-not $cmmRaw) { Fail "no callback for task-cmm-1 posts=$($rawPosts -join ' || ')" }
   $cmm = $cmmRaw | ConvertFrom-Json
   if ($cmm.status -ne 'completed') { Fail "status $($cmm.status)" }
-  if ($cmm.standardRevision -ne '2026-11-21') { Fail 'standardRevision' }
+  if ($cmm.standardRevision -ne '2026-11-23') { Fail 'standardRevision' }
   if ($cmm.deviceType -ne 'handheld_cmm') { Fail 'deviceType callback' }
   if ($cmm.context.bizRef -ne 'L5-142.1.1') { Fail "context $($cmmRaw)" }
   if ($null -ne $cmm.error) { Fail "error should be null $($cmmRaw)" }
@@ -700,7 +786,8 @@ try {
   if ($andonEmptyJson.light -ne 'off') { Fail "andon default light $($andonEmpty.Body)" }
 
   $missingUrl = Invoke-Api 'PUT' '/api/measurement/andon/config' '{"enabled":true,"apiUrl":"","pollSeconds":5}'
-  Assert-Code $missingUrl 400 'ANDON_URL_REQUIRED' 'andon missing url'
+  Assert-Status $missingUrl 200 'andon empty url allowed'
+  if (-not ($missingUrl.Body | ConvertFrom-Json).enabled) { Fail "andon should stay enabled with empty url $($missingUrl.Body)" }
   $badUrl = Invoke-Api 'PUT' '/api/measurement/andon/config' '{"enabled":true,"apiUrl":"ftp://127.0.0.1/x","pollSeconds":5}'
   Assert-Code $badUrl 400 'ANDON_URL_INVALID' 'andon bad url'
   $badPoll = Invoke-Api 'PUT' '/api/measurement/andon/config' (@{ enabled = $true; apiUrl = $script:andonUrl; pollSeconds = 1 } | ConvertTo-Json -Compress)
@@ -746,7 +833,19 @@ try {
   $script:andonShared.status = 500
   $failed = (Invoke-Api 'POST' '/api/measurement/andon/refresh' '{}').Body | ConvertFrom-Json
   if ($failed.lastError -notmatch '500') { Fail "andon http 500 $($failed | ConvertTo-Json -Compress)" }
+  $script:andonShared.status = 400
+  $script:andonShared.body = '{"code":400,"message":"缺少 workstation_code（工位编号）","data":null}'
+  $detailed = (Invoke-Api 'POST' '/api/measurement/andon/refresh' '{}').Body | ConvertFrom-Json
+  if ($detailed.lastError -ne '缺少 workstation_code（工位编号）') {
+    Fail "andon http 400 detail $($detailed | ConvertTo-Json -Compress)"
+  }
   $script:andonShared.status = 200
+  $script:andonShared.body = '{"code":400,"message":"HTTP 200 里的错误","data":null}'
+  $wrapped = (Invoke-Api 'POST' '/api/measurement/andon/refresh' '{}').Body | ConvertFrom-Json
+  if ($wrapped.lastError -ne 'HTTP 200 里的错误') {
+    Fail "andon wrapped error $($wrapped | ConvertTo-Json -Compress)"
+  }
+  $script:andonShared.body = '{"status":"green","message":"运行中"}'
 
   $off = Invoke-Api 'PUT' '/api/measurement/andon/config' '{"enabled":false}'
   Assert-Status $off 200 'andon disable'
@@ -824,6 +923,43 @@ try {
   Assert-Status $barcodeConfig 200 'barcode config'
   if (($barcodeConfig.Body | ConvertFrom-Json).maxLength -ne 64) { Fail "barcode config echo $($barcodeConfig.Body)" }
 
+  # 测量目标只显示工卡、零件、检测项，顺序固定；技术字段不显示。
+  $targetBody = @{
+    taskId = 'task-measurement-target'
+    deviceType = 'barcode'
+    params = @(@{ code = 'barcode' })
+    context = @{
+      workCardId = '6acd5072-fc46-4c33-929b-7cc944d6091d'
+      bizObject = '问题位置照片'
+      bizRef = 'photo'
+      part = '机轮组件 - WH-3200'
+      workCard = 'WC-MEAS-001'
+      location = '故检1工位（小件）'
+      stationCode = 'OP02-1'
+      workstationCode = 'OP02-1'
+    }
+  } | ConvertTo-Json -Depth 6 -Compress
+  $targetAccept = Invoke-Api 'POST' '/api/measurement/tasks' $targetBody
+  Assert-Status $targetAccept 200 'measurement target task'
+  $targetTask = Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-measurement-target' $null
+  Assert-Status $targetTask 200 'measurement target read'
+  $targetJson = $targetTask.Body | ConvertFrom-Json
+  $targets = @($targetJson.targets)
+  if ($targets.Count -ne 3) { Fail "measurement target count $($targetTask.Body)" }
+  $wantTargets = @(
+    @{ label = '工卡'; value = 'WC-MEAS-001' },
+    @{ label = '零件'; value = '机轮组件 - WH-3200' },
+    @{ label = '检测项'; value = '问题位置照片' }
+  )
+  for ($i = 0; $i -lt 3; $i++) {
+    if ($targets[$i].label -ne $wantTargets[$i].label -or $targets[$i].value -ne $wantTargets[$i].value) {
+      Fail "measurement target[$i] $($targetTask.Body)"
+    }
+  }
+  if ($targetTask.Body -match 'workCardId|stationCode|workstationCode|bizRef|location|业务引用|部位') {
+    Fail "measurement target leaked hidden fields $($targetTask.Body)"
+  }
+
   $barcodeAccept = Invoke-Api 'POST' '/api/measurement/tasks' '{"taskId":"task-barcode-1","deviceType":"barcode","params":[{"code":"barcode"}],"context":{"bizRef":"BC-1"}}'
   Assert-Status $barcodeAccept 200 'accept barcode task'
   $barcodeScan = Invoke-Api 'POST' '/api/measurement/test/barcode/scan' '{"text":"6901234567890"}'
@@ -876,6 +1012,90 @@ try {
   if (-not (Test-Path $barcodeConfigFile)) { Fail 'config.json missing after barcode save' }
   if ([IO.File]::ReadAllText($barcodeConfigFile) -notmatch '"barcode"') { Fail 'barcode config not persisted' }
   Write-Output 'OK barcode auto fill'
+
+  Write-Output 'CASE barcode silent mode'
+  Start-CallbackListener
+  Start-Adapter -TimeoutSeconds 1800 -RetryMs 0 -Autotest $true
+  $putSilent = Invoke-Api 'PUT' '/api/measurement/callback' (@{ callbackUrl = $script:callbackUrl } | ConvertTo-Json -Compress)
+  Assert-Status $putSilent 200 'silent callback'
+
+  $badSilentType = Invoke-Api 'POST' '/api/measurement/tasks' '{"taskId":"task-silent-bad-type","deviceType":"barcode","params":[{"code":"barcode"}],"silent":"yes"}'
+  Assert-Code $badSilentType 400 'SILENT_INVALID' 'silent must be boolean'
+  $badSilentDevice = Invoke-Api 'POST' '/api/measurement/tasks' '{"taskId":"task-silent-bad-device","deviceType":"handheld_cmm","params":[{"code":"inner_diameter"}],"silent":true}'
+  Assert-Code $badSilentDevice 400 'SILENT_UNSUPPORTED' 'silent only for barcode'
+
+  # 面板上先留一条普通条码任务：静默任务不能把它挤掉，也不能替它收扫码。
+  $visible = Invoke-Api 'POST' '/api/measurement/tasks' '{"taskId":"task-silent-visible","deviceType":"barcode","params":[{"code":"barcode"}]}'
+  Assert-Status $visible 200 'visible barcode before silent'
+  $silent = Invoke-Api 'POST' '/api/measurement/tasks' '{"taskId":"task-silent-1","deviceType":"barcode","params":[{"code":"barcode"}],"silent":true,"context":{"bizRef":"SILENT-1"}}'
+  Assert-Status $silent 200 'accept silent barcode'
+  if (-not (($silent.Body | ConvertFrom-Json).silent)) { Fail "silent accept response $($silent.Body)" }
+  Assert-Status (Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-silent-visible' $null) 200 'silent accept kept visible task'
+  $silentStored = Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-silent-1' $null
+  Assert-Status $silentStored 200 'silent task stored'
+  if (-not (($silentStored.Body | ConvertFrom-Json).silent)) { Fail "silent task flag missing $($silentStored.Body)" }
+
+  Clear-Posts
+  $silentScan = Invoke-Api 'POST' '/api/measurement/test/barcode/scan' '{"text":"SILENT-CODE-1"}'
+  Assert-Status $silentScan 200 'silent scan'
+  if (-not (Wait-PostCount 1 5)) { Fail 'silent callback missing' }
+  $silentRaw = $script:shared.posts[0]
+  $silentCallback = $silentRaw | ConvertFrom-Json
+  if ($silentCallback.taskId -ne 'task-silent-1' -or $silentCallback.status -ne 'completed') {
+    Fail "silent callback body $silentRaw"
+  }
+  if (@($silentCallback.results).Count -ne 1 -or $silentCallback.results[0].value -ne 'SILENT-CODE-1') {
+    Fail "silent callback results $silentRaw"
+  }
+  Start-Sleep -Milliseconds 300
+  Assert-Status (Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-silent-1' $null) 404 'silent task removed after callback'
+  $visibleAfter = (Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-silent-visible' $null).Body | ConvertFrom-Json
+  if (@($visibleAfter.items)[0].collected) { Fail 'silent scan filled the visible task' }
+
+  # 回调未送达时静默任务留在内存里，下一次扫码用新条码再试。
+  $script:shared.status = 500
+  $silentRetry = Invoke-Api 'POST' '/api/measurement/tasks' '{"taskId":"task-silent-retry","deviceType":"barcode","params":[{"code":"barcode"}],"silent":true}'
+  Assert-Status $silentRetry 200 'silent retry accept'
+  Clear-Posts
+  Invoke-Api 'POST' '/api/measurement/test/barcode/scan' '{"text":"SILENT-RETRY"}' | Out-Null
+  if (-not (Wait-PostCount 4 10)) { Fail 'silent retry attempts missing' }
+  Start-Sleep -Milliseconds 300
+  Assert-Status (Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-silent-retry' $null) 200 'silent task kept after callback failure'
+  $script:shared.status = 200
+  Clear-Posts
+  Invoke-Api 'POST' '/api/measurement/test/barcode/scan' '{"text":"SILENT-RETRY-OK"}' | Out-Null
+  if (-not (Wait-PostCount 1 5)) { Fail 'silent retry second callback missing' }
+  $retryCallback = $script:shared.posts[0] | ConvertFrom-Json
+  if ($retryCallback.status -ne 'completed' -or $retryCallback.results[0].value -ne 'SILENT-RETRY-OK') {
+    Fail "silent retry callback $($script:shared.posts[0])"
+  }
+  Start-Sleep -Milliseconds 300
+  Assert-Status (Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-silent-retry' $null) 404 'silent task removed after retry callback'
+
+  # 覆盖模式下新的静默任务只替换上一个静默任务，不影响面板上的任务。
+  $silent2 = Invoke-Api 'POST' '/api/measurement/tasks' '{"taskId":"task-silent-2","deviceType":"barcode","params":[{"code":"barcode"}],"silent":true}'
+  Assert-Status $silent2 200 'second silent accept'
+  Assert-Status (Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-silent-visible' $null) 200 'second silent accept kept visible task'
+  Clear-Posts
+  Invoke-Api 'POST' '/api/measurement/test/barcode/scan' '{"text":"SILENT-CODE-2"}' | Out-Null
+  if (-not (Wait-PostCount 1 5)) { Fail 'second silent callback missing' }
+  if ((($script:shared.posts[0] | ConvertFrom-Json).taskId) -ne 'task-silent-2') {
+    Fail 'second silent callback task mismatch'
+  }
+
+  # 普通任务到来也不能丢掉还没扫码的静默任务。
+  $silent3 = Invoke-Api 'POST' '/api/measurement/tasks' '{"taskId":"task-silent-3","deviceType":"barcode","params":[{"code":"barcode"}],"silent":true}'
+  Assert-Status $silent3 200 'third silent accept'
+  $visible2 = Invoke-Api 'POST' '/api/measurement/tasks' '{"taskId":"task-silent-visible-2","deviceType":"barcode","params":[{"code":"barcode"}]}'
+  Assert-Status $visible2 200 'visible accept after silent'
+  Assert-Status (Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-silent-3' $null) 200 'visible accept kept silent task'
+  Assert-Status (Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-silent-visible' $null) 404 'overwrite replaced previous visible task'
+
+  $silentLogs = Invoke-Api 'GET' '/api/measurement/logs?limit=1000' $null
+  if ($silentLogs.Body -match 'SILENT-CODE-1' -or $silentLogs.Body -match 'SILENT-CODE-2') {
+    Fail "silent log contains barcode value $($silentLogs.Body)"
+  }
+  Write-Output 'OK barcode silent mode'
 
   Write-Output 'CASE cmm device auto fill'
   Start-CallbackListener
@@ -1030,7 +1250,7 @@ try {
   if ([IO.File]::ReadAllText($cmmConfigFile) -notmatch '"cmm"') { Fail 'cmm config not persisted' }
   Write-Output 'OK cmm device auto fill'
 
-  Write-Output 'CASE deflection modbus auto fill'
+  Write-Output 'CASE deflection modbus vendor auto fill'
   Start-CallbackListener
   Start-Adapter -TimeoutSeconds 1800 -RetryMs 0 -Autotest $true
   $putDeflCallback = Invoke-Api 'PUT' '/api/measurement/callback' (@{ callbackUrl = $script:callbackUrl } | ConvertTo-Json -Compress)
@@ -1040,129 +1260,168 @@ try {
   $deflJson = $deflStatus.Body | ConvertFrom-Json
   if ($deflJson.enabled) { Fail "deflection should be disabled by default $($deflStatus.Body)" }
   if ($null -eq $deflJson.config) { Fail "deflection config missing $($deflStatus.Body)" }
+  if ($deflJson.config.host -ne '192.168.1.88') { Fail "deflection default host $($deflStatus.Body)" }
   if ($deflJson.config.port -ne 502) { Fail "deflection default port $($deflStatus.Body)" }
-  if ($deflJson.config.function -ne 3) { Fail "deflection default function $($deflStatus.Body)" }
-  if ($null -eq $deflJson.lastValues) { Fail "deflection lastValues missing $($deflStatus.Body)" }
+  if ($deflJson.config.source -ne 'history') { Fail "deflection default source $($deflStatus.Body)" }
+  if ($deflJson.config.historyIndex -ne 1) { Fail "deflection default index $($deflStatus.Body)" }
+  if ($deflJson.config.pointIndex -ne 0) { Fail "deflection default point $($deflStatus.Body)" }
+  if ([math]::Abs([double]$deflJson.config.spanMm - 500) -gt 0.0001) { Fail "deflection default span $($deflStatus.Body)" }
   if ($deflJson.connected) { Fail "deflection should not be connected $($deflStatus.Body)" }
 
   $badDefl = @(
     @{ Body = '{"port":70000}'; Code = 'DEFLECTION_PORT_RANGE'; Name = 'deflection bad port' },
     @{ Body = '{"unitId":0}'; Code = 'DEFLECTION_UNIT_RANGE'; Name = 'deflection bad unit' },
     @{ Body = '{"unitId":248}'; Code = 'DEFLECTION_UNIT_RANGE'; Name = 'deflection unit too high' },
-    @{ Body = '{"function":2}'; Code = 'DEFLECTION_FUNCTION_INVALID'; Name = 'deflection bad function' },
-    @{ Body = '{"startRegister":-1}'; Code = 'DEFLECTION_START_RANGE'; Name = 'deflection bad start' },
-    @{ Body = '{"registerCount":0}'; Code = 'DEFLECTION_COUNT_RANGE'; Name = 'deflection zero count' },
-    @{ Body = '{"registerCount":126}'; Code = 'DEFLECTION_COUNT_RANGE'; Name = 'deflection count too high' },
-    @{ Body = '{"dataType":"float64"}'; Code = 'DEFLECTION_DATA_TYPE_INVALID'; Name = 'deflection bad type' },
-    @{ Body = '{"byteOrder":"XYZ"}'; Code = 'DEFLECTION_BYTE_ORDER_INVALID'; Name = 'deflection bad byte order' },
-    @{ Body = '{"scale":0}'; Code = 'DEFLECTION_SCALE_RANGE'; Name = 'deflection bad scale' },
+    @{ Body = '{"source":"text"}'; Code = 'DEFLECTION_SOURCE_INVALID'; Name = 'deflection bad source' },
+    @{ Body = '{"historyIndex":0}'; Code = 'DEFLECTION_INDEX_RANGE'; Name = 'deflection index zero' },
+    @{ Body = '{"historyIndex":21}'; Code = 'DEFLECTION_INDEX_RANGE'; Name = 'deflection index too high' },
+    @{ Body = '{"pointIndex":-1}'; Code = 'DEFLECTION_POINT_RANGE'; Name = 'deflection point negative' },
+    @{ Body = '{"pointIndex":8}'; Code = 'DEFLECTION_POINT_RANGE'; Name = 'deflection point too high' },
+    @{ Body = '{"spanMm":-1}'; Code = 'DEFLECTION_SPAN_RANGE'; Name = 'deflection span negative' },
+    @{ Body = '{"spanMm":100001}'; Code = 'DEFLECTION_SPAN_RANGE'; Name = 'deflection span too high' },
     @{ Body = '{"pollMs":50}'; Code = 'DEFLECTION_POLL_RANGE'; Name = 'deflection bad poll' },
     @{ Body = '{"timeoutMs":100}'; Code = 'DEFLECTION_TIMEOUT_RANGE'; Name = 'deflection bad timeout' },
-    @{ Body = '{"enabled":true,"host":""}'; Code = 'DEFLECTION_HOST_REQUIRED'; Name = 'deflection missing host' },
-    @{ Body = '{"mapping":"unknown=0"}'; Code = 'DEFLECTION_MAPPING_INVALID'; Name = 'deflection unknown param' },
-    @{ Body = '{"mapping":"span=abc"}'; Code = 'DEFLECTION_MAPPING_INVALID'; Name = 'deflection bad offset' },
-    @{ Body = '{"mapping":"span=9:float32"}'; Code = 'DEFLECTION_MAPPING_INVALID'; Name = 'deflection mapping out of range' },
-    @{ Body = '{"mapping":"span=0:float64"}'; Code = 'DEFLECTION_MAPPING_INVALID'; Name = 'deflection bad mapping type' }
+    @{ Body = '{"enabled":true,"host":""}'; Code = 'DEFLECTION_HOST_REQUIRED'; Name = 'deflection missing host' }
   )
   foreach ($case in $badDefl) {
     $resp = Invoke-Api 'PUT' '/api/measurement/deflection/config' $case.Body
     Assert-Code $resp 400 $case.Code $case.Name
   }
 
-  $savedDefl = Invoke-Api 'PUT' '/api/measurement/deflection/config' '{"enabled":false,"host":"127.0.0.1","port":502,"unitId":1,"function":3,"startRegister":0,"registerCount":6,"dataType":"int16","byteOrder":"ABCD","mapping":"span=0;deflection=1;residual_deflection=2","scale":1,"pollMs":500,"timeoutMs":1000,"autoAttach":true}'
+  $savedDefl = Invoke-Api 'PUT' '/api/measurement/deflection/config' '{"enabled":false,"host":"127.0.0.1","port":502,"unitId":1,"source":"history","historyIndex":1,"pointIndex":0,"spanMm":500,"pollMs":500,"timeoutMs":1000,"autoAttach":true}'
   Assert-Status $savedDefl 200 'deflection save config'
   $savedDeflJson = $savedDefl.Body | ConvertFrom-Json
-  if ($savedDeflJson.config.mapping -ne 'span=0;deflection=1;residual_deflection=2') {
-    Fail "deflection mapping echo $($savedDefl.Body)"
+  if ($savedDeflJson.config.source -ne 'history' -or $savedDeflJson.config.historyIndex -ne 1 -or $savedDeflJson.config.pointIndex -ne 0) {
+    Fail "deflection config echo $($savedDefl.Body)"
   }
+  if ([math]::Abs([double]$savedDeflJson.config.spanMm - 500) -gt 0.0001) { Fail "deflection span echo $($savedDefl.Body)" }
 
-  $deflTaskBody = '{"taskId":"task-defl-1","deviceType":"deflection_gauge","params":[{"code":"span","requirement":{"nominal":1200,"upper":1,"lower":-1}},{"code":"deflection"},{"code":"residual_deflection"}],"context":{"bizRef":"DEFLECT"}}'
+  # 设置里的「模拟发送数据」按钮走同一个 simulateRecord 方法，无任务时也应解析成功。
+  $simulated = Invoke-Api 'POST' '/api/measurement/test/deflection/simulate' '{}'
+  Assert-Status $simulated 200 'deflection simulate'
+  $simulatedJson = $simulated.Body | ConvertFrom-Json
+  if (-not $simulatedJson.simulated) { Fail "deflection simulate flag $($simulated.Body)" }
+  if (@($simulatedJson.lastRecord.points).Count -ne 7) { Fail "deflection simulate points $($simulated.Body)" }
+  if ([double]$simulatedJson.lastValues.deflection -lt 1.8) { Fail "deflection simulate value $($simulated.Body)" }
+
+  $deflTaskBody = '{"taskId":"task-defl-1","deviceType":"deflection_gauge","params":[{"code":"span","requirement":{"nominal":500,"upper":5,"lower":-5}},{"code":"deflection"},{"code":"residual_deflection"}],"context":{"bizRef":"DEFLECT"}}'
   $deflAccept = Invoke-Api 'POST' '/api/measurement/tasks' $deflTaskBody
   Assert-Status $deflAccept 200 'deflection driver task'
 
-  $inject = Invoke-Api 'POST' '/api/measurement/test/deflection/registers' '{"registers":[1200,25,3,0,0,0]}'
-  Assert-Status $inject 200 'deflection inject registers'
+  $record = New-DeflectionRecord -RecordNo 4 -Generation 8
+  $inject = Invoke-Api 'POST' '/api/measurement/test/deflection/registers' (@{ registers = $record } | ConvertTo-Json -Compress)
+  Assert-Status $inject 200 'deflection inject record'
   if (-not ($inject.Body | ConvertFrom-Json).injected) { Fail "deflection not injected $($inject.Body)" }
   $deflView = (Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-defl-1' $null).Body | ConvertFrom-Json
   $deflItems = @($deflView.items)
   if ($deflItems.Count -ne 3) { Fail "deflection item count $($deflView | ConvertTo-Json -Compress)" }
   foreach ($item in $deflItems) { if (-not $item.collected) { Fail "deflection item not filled $($item.code)" } }
-  if ([double]$deflItems[0].value -ne 1200) { Fail "deflection span $($deflItems[0].value)" }
-  if ([double]$deflItems[1].value -ne 25) { Fail "deflection value $($deflItems[1].value)" }
-  if ([double]$deflItems[2].value -ne 3) { Fail "deflection residual $($deflItems[2].value)" }
+  if ([math]::Abs([double]$deflItems[0].value - 500) -gt 0.0001) { Fail "deflection span $($deflItems[0].value)" }
+  if ([math]::Abs([double]$deflItems[1].value - 1.943) -gt 0.0001) { Fail "deflection value $($deflItems[1].value)" }
+  if ([math]::Abs([double]$deflItems[2].value - 1.902) -gt 0.0001) { Fail "deflection residual $($deflItems[2].value)" }
+  $injectedStatus = (Invoke-Api 'GET' '/api/measurement/deflection' $null).Body | ConvertFrom-Json
+  if ($injectedStatus.lastRecord.recordNo -ne 4) { Fail "deflection record no $($inject.Body)" }
+  if (@($injectedStatus.lastRecord.points).Count -ne 7) { Fail "deflection record points $($inject.Body)" }
+  if ([math]::Abs([double]$injectedStatus.lastRecord.points[0].max - 1.909) -gt 0.0001) {
+    Fail "deflection point max $($inject.Body)"
+  }
 
-  $injectReplace = Invoke-Api 'POST' '/api/measurement/test/deflection/registers' '{"registers":[1199,24,2,0,0,0]}'
+  $recordReplace = New-DeflectionRecord -RecordNo 5 -Generation 8 -Maxima @(2000, 2001, 2002, 2003, 2004, 2005, 2006) -Minima @(1900, 1901, 1902, 1903, 1904, 1905, 1906)
+  $injectReplace = Invoke-Api 'POST' '/api/measurement/test/deflection/registers' (@{ registers = $recordReplace } | ConvertTo-Json -Compress)
   Assert-Status $injectReplace 200 'deflection inject replace'
   $deflView2 = (Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-defl-1' $null).Body | ConvertFrom-Json
-  if ([double](@($deflView2.items)[0].value) -ne 1199) { Fail "deflection value not replaced $(@($deflView2.items)[0].value)" }
+  if ([math]::Abs([double](@($deflView2.items)[1].value) - 2.006) -gt 0.0001) {
+    Fail "deflection value not replaced $(@($deflView2.items)[1].value)"
+  }
+  if ([math]::Abs([double](@($deflView2.items)[2].value) - 1.906) -gt 0.0001) {
+    Fail "deflection residual not replaced $(@($deflView2.items)[2].value)"
+  }
 
-  $scaleSaved = Invoke-Api 'PUT' '/api/measurement/deflection/config' '{"scale":0.001}'
-  Assert-Status $scaleSaved 200 'deflection scale config'
-  $injectScale = Invoke-Api 'POST' '/api/measurement/test/deflection/registers' '{"registers":[1200,2500,300,0,0,0]}'
-  Assert-Status $injectScale 200 'deflection inject scale'
+  $pointSaved = Invoke-Api 'PUT' '/api/measurement/deflection/config' '{"pointIndex":2}'
+  Assert-Status $pointSaved 200 'deflection point config'
+  $injectPoint = Invoke-Api 'POST' '/api/measurement/test/deflection/registers' (@{ registers = $record } | ConvertTo-Json -Compress)
+  Assert-Status $injectPoint 200 'deflection inject point'
   $deflView3 = (Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-defl-1' $null).Body | ConvertFrom-Json
-  if ([math]::Abs([double](@($deflView3.items)[0].value) - 1.2) -gt 0.000001) { Fail "deflection scale span $((@($deflView3.items)[0].value))" }
-  if ([math]::Abs([double](@($deflView3.items)[1].value) - 2.5) -gt 0.000001) { Fail "deflection scale value $((@($deflView3.items)[1].value))" }
-  if ([math]::Abs([double](@($deflView3.items)[2].value) - 0.3) -gt 0.000001) { Fail "deflection scale residual $((@($deflView3.items)[2].value))" }
+  if ([math]::Abs([double](@($deflView3.items)[1].value) - 1.915) -gt 0.0001) {
+    Fail "deflection point 2 max $(@($deflView3.items)[1].value)"
+  }
+  if ([math]::Abs([double](@($deflView3.items)[2].value) - 1.836) -gt 0.0001) {
+    Fail "deflection point 2 min $(@($deflView3.items)[2].value)"
+  }
+  $resetPoint = Invoke-Api 'PUT' '/api/measurement/deflection/config' '{"pointIndex":0}'
+  Assert-Status $resetPoint 200 'deflection point reset'
 
-  $floatSaved = Invoke-Api 'PUT' '/api/measurement/deflection/config' '{"scale":1,"dataType":"int16","mapping":"span=0:float32;deflection=2:float32;residual_deflection=4:float32","byteOrder":"CDAB","registerCount":6}'
-  Assert-Status $floatSaved 200 'deflection float config'
-  $floatRegs = @(4096, 17558, 0, 16432, 0, 15872)
-  $floatInject = Invoke-Api 'POST' '/api/measurement/test/deflection/registers' (@{ registers = $floatRegs } | ConvertTo-Json -Compress)
-  Assert-Status $floatInject 200 'deflection inject float'
-  $deflView4 = (Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-defl-1' $null).Body | ConvertFrom-Json
-  if ([math]::Abs([double](@($deflView4.items)[0].value) - 1200.5) -gt 0.0001) { Fail "deflection float span $((@($deflView4.items)[0].value))" }
-  if ([math]::Abs([double](@($deflView4.items)[1].value) - 2.75) -gt 0.0001) { Fail "deflection float value $((@($deflView4.items)[1].value))" }
-  if ([math]::Abs([double](@($deflView4.items)[2].value) - 0.125) -gt 0.0001) { Fail "deflection float residual $((@($deflView4.items)[2].value))" }
+  $shortRecord = @(0) * 111
+  $shortResp = Invoke-Api 'POST' '/api/measurement/test/deflection/registers' (@{ registers = $shortRecord } | ConvertTo-Json -Compress)
+  Assert-Code $shortResp 400 'DEFLECTION_FRAME_INVALID' 'deflection short record'
+  $badStatusRecord = New-DeflectionRecord -Status 1
+  $badStatusResp = Invoke-Api 'POST' '/api/measurement/test/deflection/registers' (@{ registers = $badStatusRecord } | ConvertTo-Json -Compress)
+  Assert-Code $badStatusResp 400 'DEFLECTION_FRAME_INVALID' 'deflection record in progress'
 
-  $liveRegs = @(Get-FloatRegisters ([single]1200.5)) + @(Get-FloatRegisters ([single]2.75)) + @(Get-FloatRegisters ([single]0.125))
-  Start-ModbusServer $liveRegs
+  # 完整协议联调：摘要 256/32、历史 400 起每笔 112，功能码 04。
+  $map = New-DeflectionRegisterMap -Generation 8 -HistoryCount 4 -NewestRecordNo 4 -OldestRecordNo 1
+  Copy-DeflectionRecord $map 400 $record
+  $recordOlder = New-DeflectionRecord -RecordNo 3 -Generation 8 -Maxima @(1800, 1810, 1820, 1830, 1840, 1850, 1860) -Minima @(1700, 1710, 1720, 1730, 1740, 1750, 1760)
+  Copy-DeflectionRecord $map 512 $recordOlder
+  $recordCurrent = New-DeflectionRecord -RecordNo 9 -Generation 8
+  Copy-DeflectionRecord $map 288 $recordCurrent
+  Start-ModbusServer $map
+
   $liveBody = @{
-    enabled = $true; host = '127.0.0.1'; port = $script:modbusPort; unitId = 1; function = 3; startRegister = 0
-    registerCount = 6; dataType = 'float32'; byteOrder = 'ABCD'
-    mapping = 'span=0;deflection=2;residual_deflection=4'; scale = 1; pollMs = 200; timeoutMs = 1000; autoAttach = $true
+    enabled = $true; host = '127.0.0.1'; port = $script:modbusPort; unitId = 1; source = 'history'; historyIndex = 1
+    pointIndex = 0; spanMm = 500; pollMs = 300; timeoutMs = 1000; autoAttach = $true
   } | ConvertTo-Json -Compress
   $liveSaved = Invoke-Api 'PUT' '/api/measurement/deflection/config' $liveBody
   Assert-Status $liveSaved 200 'deflection live config'
-
-  $liveSpan = $null
-  for ($i = 0; $i -lt 30; $i++) {
-    Start-Sleep -Milliseconds 200
-    $view = (Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-defl-1' $null).Body | ConvertFrom-Json
-    $liveSpan = [double](@($view.items)[0].value)
-    if ([math]::Abs($liveSpan - 1200.5) -lt 0.0001) { break }
+  if (-not (Wait-TaskValue 'task-defl-1' 'deflection' 1.943 0.0001 15)) {
+    Fail "deflection live value $(Get-TaskItemValue 'task-defl-1' 'deflection')"
   }
-  if ([math]::Abs($liveSpan - 1200.5) -gt 0.0001) { Fail "deflection live span $liveSpan" }
 
   $liveStatus = (Invoke-Api 'GET' '/api/measurement/deflection' $null).Body | ConvertFrom-Json
   if (-not $liveStatus.connected) { Fail "deflection live not connected $($liveStatus | ConvertTo-Json -Compress)" }
   if ($liveStatus.endpoint -ne "127.0.0.1:$($script:modbusPort)") { Fail "deflection endpoint $($liveStatus.endpoint)" }
   if ([string]::IsNullOrEmpty($liveStatus.localAddress)) { Fail 'deflection localAddress missing' }
   if ([int]$liveStatus.frameCount -lt 1) { Fail "deflection frameCount $($liveStatus.frameCount)" }
-  if (@($liveStatus.lastRegisters).Count -ne 6) { Fail "deflection lastRegisters $($liveStatus | ConvertTo-Json -Compress)" }
+  if ($liveStatus.lastSummary.historyCount -ne 4) { Fail "deflection summary count $($liveStatus | ConvertTo-Json -Compress)" }
+  if ($liveStatus.lastSummary.generation -ne 8) { Fail "deflection summary generation $($liveStatus | ConvertTo-Json -Compress)" }
+  if ($liveStatus.lastRecord.recordNo -ne 4) { Fail "deflection live record $($liveStatus | ConvertTo-Json -Compress)" }
   if (@($liveStatus.history).Count -lt 1) { Fail 'deflection history missing' }
-  if ([math]::Abs([double]$liveStatus.lastValues.deflection - 2.75) -gt 0.0001) { Fail "deflection lastValues $($liveStatus | ConvertTo-Json -Compress)" }
 
-  $changedRegs = @(Get-FloatRegisters ([single]1199.25)) + @(Get-FloatRegisters ([single]2.75)) + @(Get-FloatRegisters ([single]0.125))
-  for ($i = 0; $i -lt 6; $i++) { $script:modbusShared.registers[$i] = $changedRegs[$i] }
-  $changedSpan = $null
-  for ($i = 0; $i -lt 30; $i++) {
-    Start-Sleep -Milliseconds 200
-    $view = (Invoke-Api 'GET' '/api/measurement/test/task?taskId=task-defl-1' $null).Body | ConvertFrom-Json
-    $changedSpan = [double](@($view.items)[0].value)
-    if ([math]::Abs($changedSpan - 1199.25) -lt 0.0001) { break }
+  $recordLive = New-DeflectionRecord -RecordNo 5 -Generation 8 -Maxima @(2000, 2001, 2002, 2003, 2004, 2005, 2006) -Minima @(1900, 1901, 1902, 1903, 1904, 1905, 1906)
+  for ($i = 0; $i -lt 112; $i++) { $script:modbusShared.registers[400 + $i] = $recordLive[$i] }
+  Write-U32 $script:modbusShared.registers 274 5
+  if (-not (Wait-TaskValue 'task-defl-1' 'deflection' 2.006 0.0001 15)) {
+    Fail "deflection changed value $(Get-TaskItemValue 'task-defl-1' 'deflection')"
   }
-  if ([math]::Abs($changedSpan - 1199.25) -gt 0.0001) { Fail "deflection changed span $changedSpan" }
+
+  $indexSaved = Invoke-Api 'PUT' '/api/measurement/deflection/config' '{"historyIndex":2}'
+  Assert-Status $indexSaved 200 'deflection history index config'
+  if (-not (Wait-TaskValue 'task-defl-1' 'deflection' 1.860 0.0001 15)) {
+    Fail "deflection history 2 value $(Get-TaskItemValue 'task-defl-1' 'deflection')"
+  }
+
+  $currentSaved = Invoke-Api 'PUT' '/api/measurement/deflection/config' '{"source":"current"}'
+  Assert-Status $currentSaved 200 'deflection current config'
+  if (-not (Wait-TaskValue 'task-defl-1' 'deflection' 1.943 0.0001 15)) {
+    Fail "deflection current value $(Get-TaskItemValue 'task-defl-1' 'deflection')"
+  }
+
+  $historySaved = Invoke-Api 'PUT' '/api/measurement/deflection/config' '{"source":"history","historyIndex":1}'
+  Assert-Status $historySaved 200 'deflection history restore'
+  if (-not (Wait-TaskValue 'task-defl-1' 'deflection' 2.006 0.0001 15)) {
+    Fail "deflection history restore value $(Get-TaskItemValue 'task-defl-1' 'deflection')"
+  }
 
   $readOnce = Invoke-Api 'POST' '/api/measurement/deflection/read' '{}'
   Assert-Status $readOnce 200 'deflection read once'
-  if ([math]::Abs([double](($readOnce.Body | ConvertFrom-Json).lastValues.span) - 1199.25) -gt 0.0001) {
-    Fail "deflection read once value $($readOnce.Body)"
-  }
+  if (($readOnce.Body | ConvertFrom-Json).lastRecord.recordNo -ne 5) { Fail "deflection read once record $($readOnce.Body)" }
 
   $deflConfigFile = Join-Path (Split-Path -Parent $script:exe) 'config.json'
   if (-not (Test-Path $deflConfigFile)) { Fail 'config.json missing after deflection save' }
-  if ([IO.File]::ReadAllText($deflConfigFile) -notmatch '"deflection"') { Fail 'deflection config not persisted' }
+  $deflConfigText = [IO.File]::ReadAllText($deflConfigFile)
+  if ($deflConfigText -notmatch '"deflection"' -or $deflConfigText -notmatch '"spanMm"' -or $deflConfigText -notmatch '"source"') {
+    Fail 'deflection config not persisted'
+  }
 
   $deflDisable = Invoke-Api 'PUT' '/api/measurement/deflection/config' '{"enabled":false}'
   Assert-Status $deflDisable 200 'deflection disable'
@@ -1172,9 +1431,6 @@ try {
     if (-not $disabled.connected) { break }
   }
   if ($disabled.connected) { Fail 'deflection still connected after disable' }
-
-  $deflRefresh = Invoke-Api 'POST' '/api/measurement/deflection/refresh' '{}'
-  Assert-Status $deflRefresh 200 'deflection refresh'
 
   $deflSubmit = Invoke-Api 'POST' '/api/measurement/test/submit' '{"taskId":"task-defl-1"}'
   Assert-Status $deflSubmit 200 'submit deflection task'
@@ -1193,18 +1449,17 @@ try {
   if ($deflCallback.results[0].code -ne 'span' -or $deflCallback.results[1].code -ne 'deflection' -or $deflCallback.results[2].code -ne 'residual_deflection') {
     Fail "deflection result order $($deflRaw)"
   }
-  if ([math]::Abs([double]$deflCallback.results[0].value - 1199.25) -gt 0.0001) { Fail "deflection callback span $($deflRaw)" }
-  if ([math]::Abs([double]$deflCallback.results[1].value - 2.75) -gt 0.0001) { Fail "deflection callback value $($deflRaw)" }
-  if ([math]::Abs([double]$deflCallback.results[2].value - 0.125) -gt 0.0001) { Fail "deflection callback residual $($deflRaw)" }
-  if ([math]::Abs([double]$deflCallback.results[0].requirement.nominal - 1200) -gt 0.0001) { Fail 'deflection nominal lost' }
+  if ([math]::Abs([double]$deflCallback.results[0].value - 500) -gt 0.0001) { Fail "deflection callback span $($deflRaw)" }
+  if ([math]::Abs([double]$deflCallback.results[1].value - 2.006) -gt 0.0001) { Fail "deflection callback value $($deflRaw)" }
+  if ([math]::Abs([double]$deflCallback.results[2].value - 1.906) -gt 0.0001) { Fail "deflection callback residual $($deflRaw)" }
 
   $deflLogs = Invoke-Api 'GET' '/api/measurement/logs?limit=1000' $null
   Assert-Status $deflLogs 200 'logs after deflection'
-  if ($deflLogs.Body -match '1199\.25' -or $deflLogs.Body -match '2\.75') {
+  if ($deflLogs.Body -match '2\.006' -or $deflLogs.Body -match '1\.906') {
     Fail "deflection logs contain measurement values $($deflLogs.Body)"
   }
   Stop-ModbusServer
-  Write-Output 'OK deflection modbus auto fill'
+  Write-Output 'OK deflection modbus vendor auto fill'
 
   Write-Output 'CASE overwrite mode'
   $ow1 = Invoke-Api 'POST' '/api/measurement/tasks' '{"taskId":"task-ow-1","deviceType":"handheld_cmm","params":[{"code":"inner_diameter"}]}'

@@ -81,6 +81,7 @@ class TaskService {
   bool removeEndoscopeReport(std::string& removedPath, std::string& message);
   bool removeEndoscopeImage(const std::string& fileName, std::string& removedPath, std::string& message);
   bool setTaskBool(const std::string& taskId, const std::string& code, bool value, std::string& message);
+  // 静默条码任务只写内存、不出现在面板；扫码识别后自动回调。
   bool attachBarcode(const std::string& value, std::string& message);
   bool attachCmmValues(const std::map<std::string, double>& values, const std::string& source, std::string& taskId,
                        std::string& message);
@@ -114,6 +115,8 @@ class TaskService {
     std::vector<Item> items;
     Phase phase = Phase::Pending;
     long long deadlineMs = 0;
+    // 静默任务不参与面板显示，也不会挤掉面板上已有的任务。
+    bool silent = false;
   };
 
   struct FinishJob {
@@ -124,6 +127,7 @@ class TaskService {
     std::string deliveredOutcome;
     std::string errorCode;
     std::string deliveredMessage;
+    bool silent = false;
   };
 
   void notify(bool focusLatest);
@@ -149,6 +153,8 @@ class TaskService {
   std::string callbackUrl_;
   std::string callbackUpdatedAt_;
   std::vector<Task> tasks_;
+  // 扫码触发的静默提交先入队，由 tick 线程串行回调，避免阻塞界面线程。
+  std::vector<FinishJob> finishQueue_;
   ProcessMode mode_ = ProcessMode::Overwrite;
   bool mockCollect_ = false;
   std::string logFile_;

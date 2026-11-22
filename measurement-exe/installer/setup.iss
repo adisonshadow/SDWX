@@ -1,7 +1,7 @@
 ; 测量适配程序安装脚本。用 Inno Setup 编译，安装包要求 Windows 7 SP1 及以上、能运行 64 位程序的系统。
 
 #define MyAppName "SD厂N车间数字化测量采集"
-#define MyAppVersion "1.1.3"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "SDWX"
 #define MyAppExeName "measurement-adapter.exe"
 #define MyFirewallRule "测量适配程序 3133"
@@ -12,13 +12,13 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=1.1.3.0
+VersionInfoVersion=1.2.0.0
 VersionInfoProductName={#MyAppName}
 DefaultDirName={autopf}\SDWX\测量适配程序
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=MeasurementAdapter-1.1.3-setup
+OutputBaseFilename=MeasurementAdapter-1.2.0-setup
 SetupIconFile=..\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}

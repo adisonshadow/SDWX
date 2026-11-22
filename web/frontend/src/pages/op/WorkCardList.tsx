@@ -10,6 +10,7 @@ import { useOPHeader } from '../../layout/OPHeaderContext';
 import { useLocalConfig } from '../../hooks/useLocalConfig';
 import { useOpWs } from '../../hooks/useOpWs';
 import { fetchWorkCards, fetchWorkstation } from '../../api/opApi';
+import { formatOpTime } from '../../utils/time';
 import {
   WORK_CARD_STATUS_LABELS,
   WORK_CARD_STATUS_PRIORITY,
@@ -35,6 +36,13 @@ export default function WorkCardList({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [stationName, setStationName] = useState('');
+
+  // 卡片上的「N分钟前」每分钟重算一次，避免久置的大屏时间停住
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setTick((n) => n + 1), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (config?.selected_station_name) {
@@ -155,8 +163,12 @@ function WorkCardCard({ card, onClick }: { card: WorkCard; onClick: () => void }
       <div className="op-task-id">{card.card_code}</div>
       {card.product_name && <div className="op-meta-row">产品：{card.product_name}</div>}
       {card.batch_no && <div className="op-meta-row">令号：{card.batch_no}</div>}
-      {card.accept_time && <div className="op-meta-row">接受时间：{card.accept_time}</div>}
-      {card.complete_time && <div className="op-meta-row">完成时间：{card.complete_time}</div>}
+      {card.accept_time && (
+        <div className="op-meta-row op-meta-time">接受时间：{formatOpTime(card.accept_time)}</div>
+      )}
+      {card.complete_time && (
+        <div className="op-meta-row op-meta-time">完成时间：{formatOpTime(card.complete_time)}</div>
+      )}
       {card.accept_operator_name && <div className="op-meta-row">操作人：{card.accept_operator_name}</div>}
       {card.progress != null && card.progress > 0 && card.status === 'in_progress' && (
         <div className="op-meta-row">

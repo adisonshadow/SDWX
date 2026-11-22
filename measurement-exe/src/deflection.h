@@ -13,34 +13,32 @@
 #include <thread>
 #include <vector>
 
-// 挠度仪的一帧测量结果：采集项 code -> 数值（已按 scale 换算成业务单位）。
+// 挠度仪的一帧测量结果：采集项 code -> 数值（已换算成业务单位 mm）。
 using DeflectionValues = std::map<std::string, double>;
 
 // 把一帧结果交给任务服务。返回是否填入了当前任务，taskId/message 供状态行显示。
 using DeflectionSink = std::function<bool(const DeflectionValues& values, const std::string& source,
                                           std::string& taskId, std::string& message)>;
 
-// 挠度测量工装用网线接入，协议是 Modbus TCP：本机作为客户端，定时读仪表的寄存器。
+// 厂商协议：Modbus TCP，Unit ID 1，功能码 04。
+// 摘要区 256 起 32 字；当前/上一笔 288 起 112 字；历史第 n 笔基址 400+112*(n-1)，n=1 为最新。
 struct DeflectionConfig {
   bool enabled = false;
-  std::string host = "192.168.1.100";
+  std::string host = "192.168.1.88";
   int port = 502;
-  int unitId = 1;                 // 从站地址 / 单元标识
-  int function = 3;               // 3 = 读保持寄存器，4 = 读输入寄存器
-  int startRegister = 0;          // 起始寄存器地址，按仪表手册填写
-  int registerCount = 10;         // 每次读取的寄存器数量，1 到 125
-  std::string dataType = "float32";  // int16 | uint16 | int32 | uint32 | float32
-  std::string byteOrder = "ABCD";    // 32 位的字节序：ABCD | CDAB | BADC | DCBA
-  // code=寄存器偏移[:类型]，多条用 ; 或 , 分开；偏移相对起始寄存器，类型省略时用 dataType。
-  std::string mapping;
-  double scale = 1.0;  // 数值换算系数，仪表返回 µm 时填 0.001
-  int pollMs = 500;    // 轮询间隔，100 到 60000 毫秒
-  int timeoutMs = 1000;  // 单次应答超时，200 到 10000 毫秒
+  int unitId = 1;
+  std::string source = "history";  // history = 最新历史记录；current = 当前/上一笔（288）
+  int historyIndex = 1;            // 历史顺序，1 = 最新，1 到 20
+  int pointIndex = 0;              // 0 = 全部七点取最不利；1 到 7 = 指定测点
+  double spanMm = 500.0;           // 设备不提供测量跨距，用这个固定值填入任务；0 = 不填
   bool autoAttach = true;
+  int pollMs = 1000;      // 轮询间隔，200 到 60000 毫秒
+  int timeoutMs = 1500;   // 单次应答超时，200 到 10000 毫秒
 };
 
 // 挠度仪（Modbus TCP）采集服务。
-// 定时读寄存器，按字段映射解析成测量跨距、挠度、残余挠度，自动填入当前 deflection_gauge 任务。
+// 按厂商 20 笔历史协议读取摘要和最新一笔 112 字记录，解析七点最大值/最小值/极差，
+// 自动填入当前 deflection_gauge 任务。
 class DeflectionService {
  public:
   explicit DeflectionService(std::string exeDir);
@@ -64,27 +62,69 @@ class DeflectionService {
   bool hasLastValues() const;
   bool attachLast(std::string& message);
 
-  // 自动化测试用：直接把一帧寄存器值送进解析和填入流程，不经过网络。
-  bool injectRegisters(const std::vector<int>& registers, std::string& code, std::string& message);
+  // 自动化测试用：把一笔 112 字历史记录直接送进解析和填入流程，不经过网络。
+  bool injectRecord(const std::vector<int>& registers, std::string& code, std::string& message);
+  // 设置/测试窗口用：不连设备，造一笔模拟历史记录并填入当前任务。
+  bool simulateRecord(std::string& code, std::string& message);
 
-  // 测试窗口用：按界面上的参数试连并读一次，不改变已保存的配置。
-  bool probe(const std::string& host, int port, int unitId, int function, int startRegister, int registerCount,
+  // 测试窗口用：按界面上的参数试连并读一笔，不改变已保存的配置。
+  bool probe(const std::string& host, int port, int unitId, const std::string& source, int historyIndex,
              int timeoutMs, std::string& message);
-  // 立即读一次并解析（已连接时复用现有连接，未连接时临时连一次）。
+  // 立即读一笔并解析（已连接时复用现有连接，未连接时临时连一次）。
   bool readNow(std::string& code, std::string& message);
   void clearHistory();
 
-  // 字段映射的一条：采集项 code、相对起始寄存器的偏移、数据类型。
-  struct MappingEntry {
-    std::string code;
-    int offset = 0;
-    std::string type;
+ private:
+  struct PointData {
+    int index = 0;
+    double maxMm = 0;
+    double minMm = 0;
+    double rangeMm = 0;
+    uint32_t samples = 0;
+    int result = 0;
   };
 
- private:
+  struct RecordData {
+    bool valid = false;
+    int status = 0;         // 0 无记录，1 进行中，2 正常封存，3 异常保留
+    int overallResult = 0;  // 0 未判，1 PASS，2 FAIL
+    uint32_t validBits = 0;
+    uint32_t timeFlags = 0;
+    uint32_t recordNo = 0;
+    uint32_t paramRevision = 0;
+    double lowerLimit = 0;
+    double upperLimit = 0;
+    std::string startTime;
+    std::string endTime;
+    std::string product;
+    std::string operatorName;
+    uint32_t probeFailures = 0;
+    uint32_t generation = 0;
+    PointData points[7];
+    int firstError = 0;
+    int currentPoint = 0;
+    int saturation = 0;
+  };
+
+  struct SummaryData {
+    bool valid = false;
+    uint32_t identifier = 0;
+    uint32_t version = 0;
+    uint32_t multiplier = 0;
+    uint32_t wordsPerRecord = 0;
+    uint32_t capacity = 0;
+    uint32_t historyCount = 0;
+    uint32_t generation = 0;
+    uint32_t flags = 0;
+    uint32_t currentError = 0;
+    uint32_t historyError = 0;
+    uint32_t newestRecordNo = 0;
+    uint32_t oldestRecordNo = 0;
+  };
+
   struct HistoryEntry {
     std::string time;
-    std::string direction;  // tx / rx / info / err
+    std::string direction;
     std::string text;
     std::string parsed;
     bool ok = true;
@@ -97,12 +137,23 @@ class DeflectionService {
   void runWorker();
   void runClient();
 
-  bool readFrame(std::uintptr_t socket, const DeflectionConfig& config, std::vector<uint16_t>& registers,
-                 std::string& txHex, std::string& rxHex, std::string& error, bool& connectionLost);
-  bool handleFrame(const std::vector<uint16_t>& registers, const std::string& source, std::string& parsed,
-                   std::string& message);
-  bool parseRegistersLocked(const std::vector<uint16_t>& registers, DeflectionValues& values,
-                            std::string& parsed) const;
+  bool readBlock(std::uintptr_t socket, const DeflectionConfig& config, int start, int count,
+                 std::vector<uint16_t>& registers, std::string& exchange, std::string& error, bool& connectionLost);
+  bool readSummary(std::uintptr_t socket, const DeflectionConfig& config, SummaryData& summary, std::string& exchange,
+                   std::string& error, bool& connectionLost);
+  bool readRecordAt(std::uintptr_t socket, const DeflectionConfig& config, uint32_t base, std::string& exchange,
+                    std::string& error, bool& connectionLost, RecordData& record);
+  bool fetchRecord(std::uintptr_t socket, const DeflectionConfig& config, RecordData& record, SummaryData& summary,
+                   std::string& exchange, std::string& error, bool& connectionLost);
+  bool parseRecord(const std::vector<uint16_t>& registers, RecordData& record, std::string& error) const;
+  bool parseSummary(const std::vector<uint16_t>& registers, SummaryData& summary, std::string& error) const;
+  bool buildValuesLocked(const RecordData& record, DeflectionValues& values, std::string& parsed) const;
+  bool emitRecord(const RecordData& record, const SummaryData& summary, const std::string& source,
+                  const std::string& exchange, std::string& parsed, std::string& message);
+  void rememberSummaryLocked(const SummaryData& summary);
+  nlohmann::json recordJson(const RecordData& record) const;
+  nlohmann::json summaryJson(const SummaryData& summary) const;
+
   void setConnection(bool connected, const std::string& endpoint, const std::string& error);
   void sleepFor(int milliseconds);
   void notifyUi();
@@ -126,15 +177,16 @@ class DeflectionService {
   std::string endpoint_;
   std::string localAddress_;
   std::string lastError_;
-  std::string lastRaw_;
-  std::string lastRegisterText_;
   std::string lastFrameAt_;
   std::string lastMessage_;
   std::string lastTaskId_;
-  std::vector<uint16_t> lastRegisters_;
+  std::string lastRecordText_;
+  RecordData lastRecord_;
+  SummaryData lastSummary_;
   DeflectionValues lastValues_;
   bool hasLast_ = false;
   int frameCount_ = 0;
+  int simulationCounter_ = 0;
   std::deque<HistoryEntry> history_;
   std::uintptr_t socket_ = 0;  // 当前连接句柄，0 表示没有连接
   uint16_t transactionId_ = 1;

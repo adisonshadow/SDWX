@@ -16,7 +16,7 @@ import * as repo from '../eadaf/repositories.js';
 import { parsePageParams, toListPayload } from '../lib/paging.js';
 import { ok, fail, handleError } from '../lib/response.js';
 import { parseOr400, parseQueryOr400 } from '../lib/validate.js';
-import { WS_EVENTS } from '@ips/shared';
+import { WS_EVENTS } from '@fmms/shared/ips';
 
 export const opRouter = Router();
 opRouter.use(authenticate);

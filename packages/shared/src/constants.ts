@@ -68,9 +68,15 @@ export const DISPOSAL_RESULT_LABELS: Record<DisposalResult, string> = {
   scrap: '报废',
 };
 
-// ---- 检测判定结果 ----
-export const INSPECTION_RESULTS = ['qualified', 'unqualified', 'pending'] as const;
+// ---- 检测判定结果（与 EADAF InspectionRecord.result 枚举一致，统一大写）----
+export const INSPECTION_RESULTS = ['PASS', 'FAIL', 'PENDING'] as const;
 export type InspectionResult = (typeof INSPECTION_RESULTS)[number];
+
+export const INSPECTION_RESULT_LABELS: Record<InspectionResult, string> = {
+  PASS: '合格',
+  FAIL: '不合格',
+  PENDING: '待检',
+};
 
 // ---- 异常呼叫类型 ----
 export const CALL_TYPES = ['tool_fault', 'equipment_fault', 'tech_help', 'personnel', 'material'] as const;

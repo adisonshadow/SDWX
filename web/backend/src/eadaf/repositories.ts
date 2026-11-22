@@ -3,6 +3,7 @@
  * 页面仍用原来的字段名；写入 EADAF 前换成 IPS 的 camelCase。
  */
 import { eadafClient, type FindParams, type FindResult } from './EADAFClient.js';
+import { DomainError } from '../errors.js';
 import { EADAF_ROUTES } from '@fmms/shared';
 import type {
   WorkCard,
@@ -11,7 +12,6 @@ import type {
   InspectionItem,
   InspectionRecord,
   MeasuringTool,
-  LineStock,
   LineStockItem,
   WbsNode,
   OutsourceOrder,
@@ -50,6 +50,7 @@ import {
   toBop,
   toCall,
   toInspectionRecord,
+  toInspectionItem,
   toOutsource,
   toPart,
   toScrap,
@@ -159,25 +160,60 @@ export const wbsNodeRepo = {
 export const workCardPartRepo = {
   listByCard: (cardId: string) =>
     mappedFiltered<WorkCardPart>(R.workCardPart, { workCardId: cardId }, mapPart, { limit: 100 }),
+  listAll: async () => {
+    const res = await eadafClient.findAll<Row>(R.workCardPart, {});
+    return { ...res, items: res.items.map(mapPart) };
+  },
   update: (id: string, body: Partial<WorkCardPart>) =>
     eadafClient.update(R.workCardPart, id, toPart(body)),
   create: (body: Partial<WorkCardPart> & { work_card_id: string; part_code: string; part_name: string }) =>
     eadafClient.create<Row>(R.workCardPart, toPart(body)).then(mapPart),
 };
 
+// ============ 工步实例（IPS production/StepInstance）============
+export const stepInstanceRepo = {
+  /** 某工序实例下的工步实例（按 stepNo 排序） */
+  listByOperation: async (operationInstanceId: string): Promise<FindResult<WorkStep>> => {
+    const res = await eadafClient.findAll<Row>(R.stepInstance, { filter: { operationInstanceId } });
+    const items = res.items
+      .map((row) => mapStepInstance(row))
+      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+    return { ...res, items };
+  },
+  listAll: async (): Promise<FindResult<WorkStep>> => {
+    const res = await eadafClient.findAll<Row>(R.stepInstance, {});
+    return { ...res, items: res.items.map((row) => mapStepInstance(row)) };
+  },
+};
+
 // ============ 检测项 ============
 export const inspectionItemRepo = {
   listByWorkStep: async (workStepId: string) => {
-    // 工位端传的是 IPS StepInstance id；检测项挂在标准工序 ProcessStep 上，需先换算
+    // 工位端可能传 IPS StepInstance id；检测项挂在标准工序 ProcessStep 上，先换算
     const instance = await findRawId(R.stepInstance, workStepId);
     const processStepId = instance?.processStepId ? String(instance.processStepId) : workStepId;
-    return mappedFiltered<InspectionItem>(R.inspectionItem, { processStepId }, mapInspectionItem, { limit: 100 });
+    return inspectionItemRepo.listByProcessStep(processStepId);
+  },
+  listByProcessStep: async (processStepId: string) => {
+    const res = await eadafClient.findAll<Row>(R.inspectionItem, { filter: { processStepId } });
+    return { ...res, items: res.items.map(mapInspectionItem) };
   },
   listByPartCode: (partCode: string) =>
     mappedFiltered<InspectionItem>(R.inspectionItem, { partCode }, mapInspectionItem, { limit: 100 }),
   listByWbsNode: (wbsNodeId: string) =>
     mappedFiltered<InspectionItem>(R.inspectionItem, { wbsNodeId }, mapInspectionItem, { limit: 100 }),
   listAll: (params?: FindParams) => mappedFind<InspectionItem>(R.inspectionItem, mapInspectionItem, params),
+  /** 全量检测项（找齐分页；脚本/自检用，不受 100 条限制） */
+  listEverything: async () => {
+    const res = await eadafClient.findAll<Row>(R.inspectionItem, {});
+    return { ...res, items: res.items.map(mapInspectionItem) };
+  },
+  update: (id: string, body: Partial<InspectionItem>) =>
+    eadafClient.update(R.inspectionItem, id, toInspectionItem(body, false)),
+  getById: async (id: string) => {
+    const row = await findRawId(R.inspectionItem, id);
+    return row ? mapInspectionItem(row) : null;
+  },
   getByCode: async (itemCode: string) => {
     const res = await mappedFiltered<InspectionItem>(
       R.inspectionItem,
@@ -188,36 +224,56 @@ export const inspectionItemRepo = {
     return res.items[0] ?? null;
   },
   /**
-   * 按工卡汇总检测项：挂在同一 WBS 上的项，再加上零件编码命中的项。
+   * 按工卡汇总检测项（IPS 模型）：
+   *   工卡.operationInstanceId → 工步实例 StepInstance → processStepId → InspectionItem
+   * 只保留 partCode 命中本卡零件的检测项（未填 partCode 的通用项保留），
+   * 避免多个产品共用工步时把别的产品的检测项带到处置页。
+   * 兼容：没有工序实例或未命中时，退回 WBS + 零件编码。
    */
   listByWorkCard: async (workCardId: string): Promise<FindResult<InspectionItem>> => {
-    const card = await workCardRepo.get(workCardId);
+    const [card, parts] = await Promise.all([
+      workCardRepo.get(workCardId),
+      workCardPartRepo.listByCard(workCardId).catch(() => ({ items: [] as WorkCardPart[], total: 0 })),
+    ]);
     if (!card) return { items: [], total: 0 };
 
+    const partCodes = new Set(parts.items.map((p) => p.part_code).filter((code): code is string => !!code));
     const byKey = new Map<string, InspectionItem>();
     const put = (item: InspectionItem) => {
+      if (item.part_code && partCodes.size > 0 && !partCodes.has(item.part_code)) return;
       const key = item.id ?? item.item_code;
       if (key) byKey.set(key, item);
     };
 
-    if (card.wbs_node_id) {
-      const steps = await workStepRepo.listByWbs(card.wbs_node_id).catch(() => ({ items: [] as WorkStep[], total: 0 }));
+    if (card.operation_instance_id) {
+      const steps = await stepInstanceRepo.listByOperation(card.operation_instance_id).catch(() => ({
+        items: [] as WorkStep[],
+        total: 0,
+      }));
       for (const step of steps.items) {
-        if (!step.id) continue;
-        const res = await inspectionItemRepo.listByWorkStep(step.id).catch(() => ({ items: [] as InspectionItem[] }));
+        if (!step.process_step_id) continue;
+        const res = await inspectionItemRepo
+          .listByProcessStep(step.process_step_id)
+          .catch(() => ({ items: [] as InspectionItem[], total: 0 }));
         res.items.forEach(put);
       }
-      const byWbs = await inspectionItemRepo
-        .listByWbsNode(card.wbs_node_id)
-        .catch(() => ({ items: [] as InspectionItem[] }));
-      byWbs.items.forEach(put);
     }
 
-    const parts = await workCardPartRepo.listByCard(workCardId).catch(() => ({ items: [] as { part_code?: string }[] }));
-    for (const part of parts.items) {
-      if (!part.part_code) continue;
-      const res = await inspectionItemRepo.listByPartCode(part.part_code).catch(() => ({ items: [] as InspectionItem[] }));
-      res.items.forEach(put);
+    // 兼容旧数据：没有工序实例 / 工步上没有检测项时，按 WBS + 零件编码兜底
+    if (byKey.size === 0) {
+      if (card.wbs_node_id) {
+        for (const part of parts.items) {
+          if (!part.part_code) continue;
+          const res = await inspectionItemRepo
+            .listByPartCode(part.part_code)
+            .catch(() => ({ items: [] as InspectionItem[], total: 0 }));
+          res.items.forEach(put);
+        }
+        const byWbs = await inspectionItemRepo
+          .listByWbsNode(card.wbs_node_id)
+          .catch(() => ({ items: [] as InspectionItem[], total: 0 }));
+        byWbs.items.forEach(put);
+      }
     }
 
     const items = [...byKey.values()].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
@@ -229,13 +285,33 @@ export const inspectionItemRepo = {
 export const inspectionRecordRepo = {
   listByWorkCard: (workCardId: string) =>
     mappedFiltered<InspectionRecord>(R.inspectionRecord, { workCardId }, mapInspectionRecord, { limit: 100 }),
+  listAll: async () => {
+    const res = await eadafClient.findAll<Row>(R.inspectionRecord, {});
+    return { ...res, items: res.items.map(mapInspectionRecord) };
+  },
   create: (body: Partial<InspectionRecord>) =>
     eadafClient.create<Row>(R.inspectionRecord, toInspectionRecord(body, true)).then(mapInspectionRecord),
   update: (id: string, body: Partial<InspectionRecord>) =>
     eadafClient.update(R.inspectionRecord, id, toInspectionRecord(body, false)),
+  remove: (id: string) => eadafClient.deleteOne(R.inspectionRecord, id),
 };
 
-/** InspectionRecord ↔ InspectionResultData 互转 */
+/**
+ * 工卡 → 工步实例索引（processStepId → StepInstance.id）。
+ * 检测项挂在标准工步上，检测记录必须落到「本卡」的工步实例，不能再用占位 id。
+ */
+export async function stepInstancesByProcess(workCardId: string): Promise<Map<string, string>> {
+  const card = await workCardRepo.get(workCardId);
+  const map = new Map<string, string>();
+  if (!card?.operation_instance_id) return map;
+  const steps = await stepInstanceRepo.listByOperation(card.operation_instance_id);
+  for (const step of steps.items) {
+    if (step.id && step.process_step_id) map.set(step.process_step_id, step.id);
+  }
+  return map;
+}
+
+/** InspectionRecord ↔ InspectionResultData 互转（结果值统一 PASS / FAIL / PENDING） */
 export async function recordsToInspectionResult(
   records: InspectionRecord[],
   items: InspectionItem[],
@@ -248,7 +324,7 @@ export async function recordsToInspectionResult(
       inspection_item_id: r.inspection_item_id,
       measured_value: r.measured_value,
       text_value: r.text_value,
-      result: (r.result ?? 'pending') as InspectionResultItem['result'],
+      result: (r.result ?? 'PENDING') as InspectionResultItem['result'],
       photo_object_ids: r.photo_object_id ? [r.photo_object_id] : undefined,
       image_urls: r.image_urls,
       collected_at: r.inspect_time,
@@ -259,9 +335,9 @@ export async function recordsToInspectionResult(
     items: resultItems,
     summary: {
       total: resultItems.length,
-      qualified: resultItems.filter((r) => r.result === 'qualified').length,
-      unqualified: resultItems.filter((r) => r.result === 'unqualified').length,
-      pending: resultItems.filter((r) => r.result === 'pending').length,
+      PASS: resultItems.filter((r) => r.result === 'PASS').length,
+      FAIL: resultItems.filter((r) => r.result === 'FAIL').length,
+      PENDING: resultItems.filter((r) => r.result === 'PENDING').length,
     },
   };
 }
@@ -271,34 +347,51 @@ export async function saveInspectionResultData(
   data: InspectionResultData,
   operator?: { id?: string; name?: string },
 ): Promise<void> {
-  const existing = await inspectionRecordRepo.listByWorkCard(workCardId);
+  const [existing, card] = await Promise.all([
+    inspectionRecordRepo.listByWorkCard(workCardId),
+    workCardRepo.get(workCardId),
+  ]);
+  if (!card) throw new DomainError(`工卡不存在: ${workCardId}`, 404, 'WORK_CARD_NOT_FOUND');
   const existingByItemId = new Map(
     existing.items.filter((r) => r.inspection_item_id).map((r) => [r.inspection_item_id!, r]),
   );
 
+  // 工步实例：工卡.operationInstanceId → StepInstance，按 processStepId 建索引
+  const stepByProcess = await stepInstancesByProcess(workCardId);
+
   for (const item of data.items) {
-    let inspectionItemId = item.inspection_item_id;
-    if (!inspectionItemId && item.item_code) {
-      const found = await inspectionItemRepo.getByCode(item.item_code);
-      inspectionItemId = found?.id;
+    // IPS-012：检测结果只接受 EADAF 枚举 PASS / FAIL / PENDING（页面不再做大小写映射）
+    if (!item.result || !['PASS', 'FAIL', 'PENDING'].includes(item.result)) {
+      throw new DomainError(
+        `检测结果必须是 PASS / FAIL / PENDING，收到: ${JSON.stringify(item.result ?? null)}（检测项 ${item.item_code || item.inspection_item_id || '?'}）`,
+        400,
+        'INSPECTION_RESULT_INVALID',
+      );
     }
-    const inspItem = inspectionItemId
-      ? (await inspectionItemRepo.listAll({ filter: { id: inspectionItemId }, limit: 1 })).items[0]
+    const inspItem = item.inspection_item_id
+      ? await inspectionItemRepo.getById(item.inspection_item_id)
       : item.item_code
         ? await inspectionItemRepo.getByCode(item.item_code)
         : null;
+    if (!inspItem?.id) {
+      throw new DomainError(`检测项不存在：${item.item_code || item.inspection_item_id || '(空)'}`, 400, 'INSPECTION_ITEM_NOT_FOUND');
+    }
+    const stepInstanceId = inspItem.process_step_id ? stepByProcess.get(inspItem.process_step_id) : undefined;
+    if (!stepInstanceId) {
+      throw new DomainError(
+        `检测项「${inspItem.item_code}」没有匹配的工步实例（工卡缺 operationInstanceId，或 processStepId 不在本卡工步中），无法保存检测记录`,
+        409,
+        'STEP_INSTANCE_NOT_FOUND',
+      );
+    }
 
     const body: Partial<InspectionRecord> = {
       work_card_id: workCardId,
-      inspection_item_id: inspectionItemId ?? inspItem?.id,
-      measure_tool_code: inspItem?.measure_tool_code,
+      step_instance_id: stepInstanceId,
+      inspection_item_id: inspItem.id,
       result: item.result,
       measured_value: item.measured_value,
       text_value: item.text_value,
-      nominal_value: inspItem?.nominal_value,
-      upper_tolerance: inspItem?.upper_tolerance,
-      lower_tolerance: inspItem?.lower_tolerance,
-      unit: inspItem?.unit,
       is_manual: item.collected_by === 'manual',
       operator_id: operator?.id,
       operator_name: operator?.name,
@@ -307,7 +400,7 @@ export async function saveInspectionResultData(
       image_urls: item.image_urls,
     };
 
-    const prev = inspectionItemId ? existingByItemId.get(inspectionItemId) : undefined;
+    const prev = existingByItemId.get(inspItem.id);
     if (prev?.id) {
       await inspectionRecordRepo.update(prev.id, body);
     } else {
@@ -328,40 +421,65 @@ export const measuringToolRepo = {
     eadafClient.create<Row>(R.measuringTool, toTool(body, true)).then(mapTool),
 };
 
+// ============ 物料（IPS master/Material）============
+export interface MaterialLite {
+  id?: string;
+  material_no: string;
+  name?: string;
+  node_type?: string;
+  bin_code?: string;
+}
+
+export const materialRepo = {
+  /** 全量物料（19 条左右；货位/大件判定用） */
+  listAll: async (): Promise<MaterialLite[]> => {
+    const res = await eadafClient.findAll<Row>(R.material, {});
+    const s = (v: unknown) => (v == null || v === '' ? undefined : String(v));
+    return res.items.map((row) => ({
+      id: s(row.id),
+      material_no: s(row.materialNo) ?? '',
+      name: s(row.name),
+      node_type: s(row.nodeType),
+      bin_code: s(row.binCode),
+    }));
+  },
+  update: (id: string, body: { binCode?: string }) => eadafClient.update(R.material, id, body),
+};
+
 // ============ 线边库 ============
 export const lineStockRepo = {
-  list: (params?: FindParams) => mappedFind<LineStock>(R.lineStock, mapStock, params),
+  /** 全部库区（超过 100 条时找齐；线边库通常个位数） */
+  list: async (params?: FindParams) => {
+    const res = await eadafClient.findAll<Row>(R.lineStock, { filter: params?.filter });
+    return { ...res, items: res.items.map(mapStock) };
+  },
+  getByType: async (stockType: string) => {
+    const res = await lineStockRepo.list();
+    return res.items.find((s) => s.stock_type === stockType) ?? null;
+  },
+  getById: async (id: string) => {
+    const res = await lineStockRepo.list();
+    return res.items.find((s) => s.id === id) ?? null;
+  },
 };
 
 export const lineStockItemRepo = {
-  listByStock: (stockId: string) =>
-    mappedFiltered<LineStockItem>(R.lineStockItem, { stockId }, mapStockItem, { limit: 100 }),
+  /** 某库全部结存（超过一页时找齐，不静默截断） */
+  listByStock: async (stockId: string) => {
+    const first = await mappedFiltered<LineStockItem>(R.lineStockItem, { stockId }, mapStockItem, { limit: 100 });
+    if (first.items.length < 100) return first;
+    const all = await eadafClient.findAll<Row>(R.lineStockItem, { filter: { stockId } });
+    return { ...all, items: all.items.map(mapStockItem) };
+  },
+  listAll: async () => {
+    const res = await eadafClient.findAll<Row>(R.lineStockItem, {});
+    return { ...res, items: res.items.map(mapStockItem) };
+  },
   create: (body: Partial<LineStockItem> & { stock_id: string; part_code: string; quantity: number }) =>
     eadafClient.create<Row>(R.lineStockItem, toStockItem(body)).then(mapStockItem),
   update: (id: string, body: Partial<LineStockItem>) =>
     eadafClient.update(R.lineStockItem, id, toStockItem(body)),
-  adjust: async (
-    stockId: string,
-    partCode: string,
-    opts: { partName?: string; delta: number },
-  ): Promise<LineStockItem | null> => {
-    const res = await lineStockItemRepo.listByStock(stockId);
-    const hit = res.items.find((i) => i.part_code === partCode);
-    if (hit?.id) {
-      const quantity = Math.max(0, (hit.quantity ?? 0) + opts.delta);
-      await lineStockItemRepo.update(hit.id, { quantity });
-      return { ...hit, quantity };
-    }
-    if (opts.delta > 0) {
-      return lineStockItemRepo.create({
-        stock_id: stockId,
-        part_code: partCode,
-        part_name: opts.partName ?? partCode,
-        quantity: opts.delta,
-      });
-    }
-    return null;
-  },
+  remove: (id: string) => eadafClient.deleteOne(R.lineStockItem, id),
 };
 
 // ============ 委外单 ============
@@ -386,6 +504,7 @@ export const scrapRepo = {
     params?.workCardId
       ? mappedFiltered<ScrapRecord>(R.scrapRecord, { workCardId: params.workCardId }, mapScrap)
       : mappedFind<ScrapRecord>(R.scrapRecord, mapScrap),
+  remove: (id: string) => eadafClient.deleteOne(R.scrapRecord, id),
 };
 
 // ============ 出入库流水 ============
@@ -396,6 +515,25 @@ export const inventoryTxRepo = {
     params?.stockId
       ? mappedFiltered<InventoryTransaction>(R.inventoryTransaction, { stockId: params.stockId }, mapTx)
       : mappedFind<InventoryTransaction>(R.inventoryTransaction, mapTx),
+  /** 某零件编码的全部流水（时间倒序；件级追溯用） */
+  listByPartCode: async (partCode: string) => {
+    const res = await eadafClient.findAll<Row>(R.inventoryTransaction, { filter: { partCode } });
+    return res.items.map(mapTx).sort((a, b) => (b.transaction_time ?? '').localeCompare(a.transaction_time ?? ''));
+  },
+  /** 某工卡的全部流水（时间倒序） */
+  listByCard: async (cardId: string) => {
+    const res = await eadafClient.findAll<Row>(R.inventoryTransaction, { filter: { workCardId: cardId } });
+    return res.items.map(mapTx).sort((a, b) => (b.transaction_time ?? '').localeCompare(a.transaction_time ?? ''));
+  },
+  /** 最近流水（全库，时间倒序） */
+  listRecent: async (limit = 100) => {
+    const res = await eadafClient.findAll<Row>(R.inventoryTransaction, {});
+    return res.items
+      .map(mapTx)
+      .sort((a, b) => (b.transaction_time ?? '').localeCompare(a.transaction_time ?? ''))
+      .slice(0, limit);
+  },
+  remove: (id: string) => eadafClient.deleteOne(R.inventoryTransaction, id),
 };
 
 // ============ 呼叫日志 ============

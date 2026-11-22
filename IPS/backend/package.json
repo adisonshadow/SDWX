@@ -13,12 +13,13 @@
     "seed:inspection": "tsx src/scripts/seed-inspection.ts",
     "seed:demo": "tsx src/scripts/seed-demo.ts",
     "seed:measure-test": "tsx src/scripts/seed-measurement-card.ts",
+    "seed:h41-multistep": "tsx src/scripts/seed-h41-multistep.ts",
     "demo:verify": "tsx src/scripts/verify-demo.ts",
     "cleanup:invalid": "tsx src/scripts/cleanup-invalid-data.ts",
     "schema:meta": "node scripts/gen-schema-meta.mjs"
   },
   "dependencies": {
-    "@ips/shared": "workspace:*",
+    "@fmms/shared": "link:../../packages/shared",
     "cors": "^2.8.5",
     "dotenv": "^17.2.0",
     "express": "^4.21.2",

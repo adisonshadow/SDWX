@@ -11,17 +11,13 @@ export function AppRoutes() {
       <Route path="/auth/login" element={<LoginPage />} />
       <Route path="/auth/callback" element={<AuthCallback />} />
 
-      {/* 工位作业 — 受 AuthGate 保护（副屏独立路由，避免登录回跳丢失 screen 参数） */}
+      {/*
+        工位作业 — 统一用 /OPWeb/* 一条路由包住 OPShell，
+        子页面（station / cards / cards/:id / device-register / secondary）
+        由 MainScreen / OPShell 按 URL 渲染，切换时不会重挂 AuthGate/OPShell。
+      */}
       <Route
-        path="/OPWeb/secondary"
-        element={
-          <AuthGate>
-            <OPShell />
-          </AuthGate>
-        }
-      />
-      <Route
-        path="/OPWeb"
+        path="/OPWeb/*"
         element={
           <AuthGate>
             <OPShell />

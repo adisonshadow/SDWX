@@ -1,5 +1,5 @@
 /**
- * @ips/shared — IPS 枚举定义（纯运行时常量 + TS 字面量联合类型）
+ * @fmms/shared/ips — IPS 枚举定义（纯运行时常量 + TS 字面量联合类型）
  *
  * 来源：docs/enums.ts + apis.json 内联枚举（x-adb-enum-code）。
  * 与 EADAF ADB 枚举一一对应，存库值与 code 一致（SCREAMING_SNAKE_CASE）。

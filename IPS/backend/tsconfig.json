@@ -7,8 +7,8 @@
     "noEmit": false,
     "lib": ["ES2022"],
     "paths": {
-      "@ips/shared": ["../packages/shared/src"],
-      "@ips/shared/*": ["../packages/shared/src/*"]
+      "@fmms/shared/ips": ["../../packages/shared/src/ips"],
+      "@fmms/shared/ips/*": ["../../packages/shared/src/ips/*"]
     }
   },
   "include": ["src"]

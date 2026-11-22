@@ -10,7 +10,19 @@
     "start": "NODE_ENV=production node dist/server.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src --ext .ts",
-    "seed": "tsx src/scripts/seed.ts"
+    "seed": "tsx src/scripts/seed.ts",
+    "model:extend": "tsx src/scripts/extend-inventory-model.ts --apply",
+    "model:extend:dry": "tsx src/scripts/extend-inventory-model.ts",
+    "inventory:verify": "tsx src/scripts/verify-inventory.ts",
+    "inventory:verify:http": "tsx src/scripts/verify-inventory-http.ts",
+    "inventory:reconcile": "tsx src/scripts/reconcile-inventory.ts",
+    "material:bin": "tsx src/scripts/backfill-material-bin.ts",
+    "setup:line-issue": "tsx src/scripts/setup-line-issue-permissions.ts",
+    "cleanup:legacy": "tsx src/scripts/cleanup-legacy-demo.ts",
+    "migrate:inspection": "tsx src/scripts/migrate-inspection.ts",
+    "migrate:call-types": "tsx src/scripts/migrate-call-types.ts",
+    "verify:inspection": "tsx src/scripts/verify-inspection.ts",
+    "verify:inspection:http": "tsx src/scripts/verify-inspection-http.ts"
   },
   "dependencies": {
     "@fmms/shared": "workspace:*",

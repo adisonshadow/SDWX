@@ -43,7 +43,7 @@ export const ENTITY_FIELDS: Record<string, string[]> = {
   'IPS/production/WorkCardKitRequirement': ['bizNo', 'name', 'remark', 'workCardId', 'dimension', 'materialId', 'outsourcingId', 'satisfied'],
   'IPS/production/WorkCardOutsourcing': ['bizNo', 'name', 'remark', 'workCardId', 'materialId', 'status', 'issuedAt', 'returnedAt', 'acceptedAt', 'orderNo', 'partCode', 'partName', 'quantity', 'operatorName', 'outsourceParty'],
   'IPS/production/RepairRecord': ['bizNo', 'name', 'remark', 'recordNo', 'workCardId', 'partCode', 'repairMethod', 'repairDate', 'equipmentTooling', 'process', 'conclusion', 'defectDescription', 'responsiblePerson', 'status'],
-  'IPS/production/WorkCardPart': ['workCardId', 'partCode', 'partName', 'quantity', 'status', 'disposalResult', 'suggestedDisposal', 'category', 'scanBarcode', 'barcode', 'remark'],
+  'IPS/production/WorkCardPart': ['workCardId', 'partCode', 'partName', 'model', 'quantity', 'status', 'disposalResult', 'suggestedDisposal', 'category', 'scanBarcode', 'barcode', 'remark'],
   'IPS/production/WorkCardTask': ['bizNo', 'name', 'remark', 'workCardId', 'singleUnitPlanId', 'plannedDate', 'plannedHalfDay', 'wbsOrder'],
   'IPS/production/WorkshopOrder': ['bizNo', 'name', 'remark', 'workshopOrderNo', 'factoryOrderId', 'productId', 'repairMethod', 'bopSchemeId', 'planStartDate', 'planEndDate', 'status'],
   'IPS/schedule/ScheduleConfig': ['bizNo', 'name', 'remark', 'configKey', 'includeSaturday', 'includeSunday', 'amStart', 'amEnd', 'pmStart', 'pmEnd', 'pipelineCapacityFactor', 'effectiveLookaheadSlots', 'preferHistoricalMedian'],
@@ -53,7 +53,7 @@ export const ENTITY_FIELDS: Record<string, string[]> = {
   'IPS/scheduling/PlanVersion': ['version_code', 'version_name', 'plan_type', 'status', 'planning_horizon_start', 'planning_horizon_end', 'version_notes', 'adjustment_reason', 'created_by', 'created_at'],
   'IPS/scheduling/SchedulePlan': ['plan_code', 'plan_name', 'plan_type', 'status', 'workstation_id', 'time_slot', 'total_hours_planned', 'total_hours_actual', 'load_rate', 'is_conflict', 'remark'],
   'IPS/service/AgvTask': ['taskNo', 'fromStation', 'toStation', 'status', 'workCardId'],
-  'IPS/service/CallType': ['typeCode', 'typeName', 'enabled', 'soundEnabled', 'soundKey', 'roleIds'],
+  'IPS/service/CallType': ['typeCode', 'typeName', 'enabled', 'lightColor', 'soundEnabled', 'soundKey', 'roleIds'],
   'IPS/service/NotificationLog': ['callType', 'callContent', 'callTime', 'isResponded', 'remark', 'workstationId', 'status', 'callerName', 'acceptedBy', 'acceptedAt', 'completedAt'],
   'IPS/wbs/WbsNode': ['code', 'name', 'level', 'nodeType', 'parentId', 'mpath', 'sortOrder', 'workshopOrderId', 'singleUnitPlanId', 'workstationId', 'workCardTaskId', 'operationInstanceId', 'isRoutine', 'isMaterialBundle', 'status', 'remark', 'processCode', 'processName', 'processDescription', 'processResources', 'estimatedMinutes', 'workstationType'],
 };

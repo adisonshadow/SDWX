@@ -7,7 +7,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: '@', replacement: path.resolve(__dirname, 'src') },
-      { find: '@ips/shared', replacement: path.resolve(__dirname, '../packages/shared/src') },
+      { find: '@fmms/shared/ips', replacement: path.resolve(__dirname, '../../packages/shared/src/ips') },
     ],
   },
   server: {

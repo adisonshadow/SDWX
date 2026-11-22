@@ -9,7 +9,7 @@ import { crudRouter } from './routes/crud.routes.js';
 import { craftRouter } from './routes/craft.routes.js';
 import { opRouter } from './routes/op.routes.js';
 import { sortingGuideRouter } from './advanced-line/sorting-guide.routes.js';
-import { callConfigRouter } from './advanced-line/call.routes.js';
+import { callConfigRouter, sessionRouter } from './advanced-line/call.routes.js';
 
 export function createApp(): express.Application {
   const app = express();
@@ -35,6 +35,9 @@ export function createApp(): express.Application {
   // 鉴权路由（SSO）
   app.use('/auth', authRouter);
 
+  // 刷新访问令牌（无会话）。必须在其它带 authenticate 的 /api/ips 路由之前挂载，
+  // 否则会被先挂载的 router.use(authenticate) 拦成 401。
+  app.use('/api/ips', sessionRouter);
   // 业务路由（全部经 authenticate 保护）
   app.use('/api/ips/crud', crudRouter); // 通用 CRUD 代理（全部实体）
   app.use('/api/ips', sortingGuideRouter); // 高级产线业务

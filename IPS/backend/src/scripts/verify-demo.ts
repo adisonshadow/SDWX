@@ -4,7 +4,7 @@
  * 用法：pnpm --filter @ips/backend run demo:verify
  * 退出码 0 = 全部通过；非 0 = 有问题（同时打印明细）。
  */
-import { EADAF_ROUTES } from '@ips/shared';
+import { EADAF_ROUTES } from '@fmms/shared/ips';
 import { eadafClient } from '../eadaf/EADAFClient.js';
 
 type Row = Record<string, unknown>;

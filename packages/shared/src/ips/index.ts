@@ -1,5 +1,5 @@
 /**
- * @ips/shared — IPS 共享类型与常量
+ * @fmms/shared/ips — IPS 共享类型与常量
  * 供 backend (BFF)、frontend 共用。
  */
 export * from './types.js';

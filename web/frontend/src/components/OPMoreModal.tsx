@@ -4,6 +4,7 @@
  * 呼叫、登出、切换工位、设置（字体大小 / 默认全屏）、副屏开关与主副屏全屏
  */
 import { useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Modal, Segmented, Switch, App } from 'antd';
 import {
   ArrowLeftOutlined,
@@ -15,6 +16,8 @@ import {
   ToolOutlined,
 } from '@ant-design/icons';
 import { logout } from '../auth/auth';
+import { fetchWorkstations } from '../api/opApi';
+import { isSecondaryScreen } from '../layout/opScreenMode';
 import { useLocalConfig } from '../hooks/useLocalConfig';
 import { useOpContext } from '../layout/OPContext';
 import CallModal from './CallModal';
@@ -45,11 +48,36 @@ export default function OPMoreModal({
   const { message, modal } = App.useApp();
   const ctx = useOpContext();
   const { config, habits, updateConfig, updateHabits, isElectron } = useLocalConfig();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const isSecondary = isSecondaryScreen(location.pathname, location.search);
   const [view, setView] = useState<MoreView>('main');
   const [callOpen, setCallOpen] = useState(false);
   const [mainFullscreen, setMainFullscreen] = useState(false);
   const [secondaryFullscreen, setSecondaryFullscreen] = useState(false);
   const [secondaryOpen, setSecondaryOpen] = useState(false);
+  /** 工位类型 → 工位编号（右侧展示；同一类型多个时用 / 分隔） */
+  const [stationCodes, setStationCodes] = useState<Partial<Record<WorkstationType, string[]>>>({});
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    fetchWorkstations()
+      .then((res) => {
+        if (cancelled) return;
+        const grouped: Partial<Record<WorkstationType, string[]>> = {};
+        for (const ws of res.items) {
+          if (!ws.station_type || !ws.station_code) continue;
+          const key = ws.station_type as WorkstationType;
+          grouped[key] = [...(grouped[key] ?? []), ws.station_code];
+        }
+        setStationCodes(grouped);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open || !isElectron) return;
@@ -107,6 +135,14 @@ export default function OPMoreModal({
     }
     ctx.setSelectedCardId(undefined);
     ctx.broadcastDeselectCard();
+    if (!isSecondary) {
+      navigate(
+        key === '__select__'
+          ? '/OPWeb/station'
+          : `/OPWeb/station?type=${encodeURIComponent(key)}`,
+        { replace: true },
+      );
+    }
     message.success('工位已切换');
     handleClose();
   };
@@ -282,6 +318,7 @@ export default function OPMoreModal({
               >
                 <SwapOutlined />
                 <span>{WORKSTATION_TYPE_LABELS[type]}</span>
+                <span className="op-more-item-code">{stationCodes[type]?.join(' / ') ?? ''}</span>
               </button>
             ))}
             <button

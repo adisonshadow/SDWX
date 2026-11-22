@@ -5,7 +5,7 @@
  * 命名约定：实体字段 camelCase（scheduling 模块例外）。
  */
 import { eadafClient } from './EADAFClient.js';
-import { EADAF_ROUTES } from '@ips/shared';
+import { EADAF_ROUTES } from '@fmms/shared/ips';
 import type {
   FindResult,
   WorkshopOrder,
@@ -38,7 +38,7 @@ import type {
   WorkstationCapacity,
   WorkHourMedian,
   AlertRecord,
-} from '@ips/shared';
+} from '@fmms/shared/ips';
 
 const R = EADAF_ROUTES;
 

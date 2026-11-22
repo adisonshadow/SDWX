@@ -42,7 +42,7 @@ export interface DisposalRow {
   item_name: string;
   part_code?: string;
   measured_value?: number;
-  result: 'qualified' | 'unqualified';
+  result: 'PASS' | 'FAIL';
   /** 系统建议：由物料属性驱动 */
   suggested: DisposalKind | null;
   suggested_label: string;
@@ -53,7 +53,7 @@ export interface DisposalRow {
 
 export interface FlowBarcode {
   id: string;
-  category: DisposalKind | 'qualified';
+  category: DisposalKind | 'PASS';
   label: string;
   value: string;
   itemCodes: string[];
@@ -94,11 +94,11 @@ export function buildDisposalRows(
   return items
     .filter((it) => {
       const r = results[it.item_code];
-      return r === 'qualified' || r === 'unqualified';
+      return r === 'PASS' || r === 'FAIL';
     })
     .map((it) => {
-      const result = results[it.item_code] as 'qualified' | 'unqualified';
-      const suggested = result === 'unqualified' ? suggestDisposal(it) : null;
+      const result = results[it.item_code] as 'PASS' | 'FAIL';
+      const suggested = result === 'FAIL' ? suggestDisposal(it) : null;
       return {
         key: it.item_code,
         item_code: it.item_code,
@@ -130,10 +130,10 @@ function buildBarcodes(cardId: string, rows: DisposalRow[]): FlowBarcode[] {
     });
   });
 
-  const qualified = rows.filter((r) => r.result === 'qualified');
+  const qualified = rows.filter((r) => r.result === 'PASS');
   list.push({
     id: `qualified-${stamp}`,
-    category: 'qualified',
+    category: 'PASS',
     label: '合格',
     // 与不合格条码同格式、同长度，避免 CODE128 渲染宽度不一致
     value: `FLOW-QAL-${short}-00-${stamp}`,
@@ -194,7 +194,7 @@ export default function InspectionDisposal({
     setSelectedKeys([]);
     setAction(null);
     // 无待分类不合格项时（含全部合格），直接生成条码区（含合格条码）
-    const pending = next.filter((r) => r.result === 'unqualified' && !r.disposal).length;
+    const pending = next.filter((r) => r.result === 'FAIL' && !r.disposal).length;
     setBarcodes(pending === 0 ? buildBarcodes(cardId, next) : []);
   }, [cardId, items, results, values]);
 
@@ -203,7 +203,7 @@ export default function InspectionDisposal({
     [rows, selectedKeys],
   );
 
-  const unqualifiedPending = rows.filter((r) => r.result === 'unqualified' && !r.disposal).length;
+  const unqualifiedPending = rows.filter((r) => r.result === 'FAIL' && !r.disposal).length;
 
   const columns = useMemo<ColumnsType<DisposalRow>>(
     () => [
@@ -228,8 +228,8 @@ export default function InspectionDisposal({
         width: '10%',
         align: 'center',
         render: (r: DisposalRow['result']) => (
-          <Tag color={r === 'qualified' ? 'success' : 'error'}>
-            {r === 'qualified' ? '合格' : '不合格'}
+          <Tag color={r === 'PASS' ? 'success' : 'error'}>
+            {r === 'PASS' ? '合格' : '不合格'}
           </Tag>
         ),
       },
@@ -239,7 +239,7 @@ export default function InspectionDisposal({
         width: '12%',
         align: 'center',
         render: (label: string, row) =>
-          row.result === 'unqualified' ? (
+          row.result === 'FAIL' ? (
             <Tag color={kindTagColor(row.suggested)}>{label}</Tag>
           ) : (
             '—'
@@ -251,7 +251,7 @@ export default function InspectionDisposal({
         width: '16%',
         align: 'center',
         render: (_, row) => {
-          if (row.result === 'qualified') {
+          if (row.result === 'PASS') {
             return <Tag color="success">合格流转</Tag>;
           }
           if (!row.disposal) return <Tag>待分类</Tag>;
@@ -276,13 +276,13 @@ export default function InspectionDisposal({
     onChange: (keys) => setSelectedKeys(keys),
     getCheckboxProps: (record) => ({
       // 合格项不参与不合格三类分类；已分类不可再选
-      disabled: record.result === 'qualified' || !!record.disposal,
+      disabled: record.result === 'PASS' || !!record.disposal,
       name: record.item_code,
     }),
   };
 
   const openAction = (kind: DisposalKind) => {
-    const targets = selectedRows.filter((r) => r.result === 'unqualified' && !r.disposal);
+    const targets = selectedRows.filter((r) => r.result === 'FAIL' && !r.disposal);
     if (targets.length === 0) {
       message.warning('请勾选待分类的不合格项');
       return;
@@ -301,7 +301,7 @@ export default function InspectionDisposal({
     extra?: { scrap_category?: ScrapCategory; remark?: string },
   ) => {
     const keySet = new Set(selectedKeys);
-    const targets = rows.filter((r) => keySet.has(r.key) && r.result === 'unqualified' && !r.disposal);
+    const targets = rows.filter((r) => keySet.has(r.key) && r.result === 'FAIL' && !r.disposal);
     if (targets.length === 0) return;
     const unmatched = targets.filter((t) => !t.part_code || !partByCode.get(t.part_code)?.id);
     if (unmatched.length > 0) {
@@ -341,7 +341,7 @@ export default function InspectionDisposal({
 
       // 3) 本地状态与条码
       const next = rows.map((r) =>
-        keySet.has(r.key) && r.result === 'unqualified' && !r.disposal
+        keySet.has(r.key) && r.result === 'FAIL' && !r.disposal
           ? { ...r, disposal: kind, scrap_category: extra?.scrap_category, disposal_remark: extra?.remark }
           : r,
       );
@@ -541,7 +541,7 @@ export default function InspectionDisposal({
                   }}
                 >
                   <div style={{ color: 'var(--op-text-primary)', fontWeight: 600 }}>
-                    <Tag color={bc.category === 'qualified' ? 'success' : kindTagColor(bc.category)}>
+                    <Tag color={bc.category === 'PASS' ? 'success' : kindTagColor(bc.category)}>
                       {bc.label}
                     </Tag>
                     <Text type="secondary" style={{ marginLeft: 8, fontSize: 'var(--op-font-sm)' }}>

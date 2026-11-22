@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 测量检验域演示数据（幂等）
  *
  * 范围：仅故检修理线 FAULT_REPAIR 已有工位 F01~F05 对应工序/工步。
@@ -11,7 +11,7 @@
  * 用法：pnpm --filter @ips/backend run seed:inspection
  */
 import { eadafClient } from '../eadaf/EADAFClient.js';
-import { EADAF_ROUTES } from '@ips/shared';
+import { EADAF_ROUTES } from '@fmms/shared/ips';
 import type {
   MeasurementEquipment,
   ProcessOperation,
@@ -19,7 +19,7 @@ import type {
   StepInstance,
   WorkCard,
   Workstation,
-} from '@ips/shared';
+} from '@fmms/shared/ips';
 
 const R = EADAF_ROUTES;
 

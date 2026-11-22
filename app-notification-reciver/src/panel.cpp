@@ -467,7 +467,9 @@ void applySnapshot(PollSnapshot snap) {
   bool notify = snap.seq != g_appliedSeq;
   g_appliedSeq = snap.seq;
   g_displayName = snap.displayName;
-  g_banner = utf8ToWide(snap.actionError.empty() ? snap.error : snap.actionError);
+  std::string banner = snap.actionError.empty() ? snap.error : snap.actionError;
+  if (banner.empty()) banner = snap.notice;
+  g_banner = utf8ToWide(banner);
   g_open = std::move(snap.openItems);
   g_popupIds.erase(std::remove_if(g_popupIds.begin(), g_popupIds.end(),
                                   [&](const std::string& id) {

@@ -8,7 +8,12 @@
   "exports": {
     ".": "./src/index.ts",
     "./types": "./src/types.ts",
-    "./constants": "./src/constants.ts"
+    "./constants": "./src/constants.ts",
+    "./ips": "./src/ips/index.ts",
+    "./ips/types": "./src/ips/types.ts",
+    "./ips/enums": "./src/ips/enums.ts",
+    "./ips/routes": "./src/ips/routes.ts",
+    "./ips/ws-events": "./src/ips/ws-events.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

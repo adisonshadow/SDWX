@@ -15,7 +15,7 @@
 - **通用客户端 `EADAFClient`**：与领域无关，按 `routePath` 做 `find/findFiltered/create/update/deleteOne/ingest/upload/download`。token 自动缓存/刷新/401 重试。
 - **实体注册表 `entities.ts`**：`module/entity` → routePath，驱动通用代理。
 - **仓储 `repositories.ts`**：领域概念 → EADAF 适配，含跨实体聚合（齐套校验、WBS 树、令号总览）。
-- **共享类型/常量 `@ips/shared`**：前后端共用的实体接口、枚举、routePath、WS 事件。
+- **共享类型/常量 `@fmms/shared/ips`**：前后端共用的实体接口、枚举、routePath、WS 事件（定义在根 `packages/shared/src/ips`）。
 
 ## 目录
 
@@ -117,7 +117,7 @@ curl -X POST http://localhost:6081/api/ips/orders/launch \
 
 - 路径：`/ws/ips`（由 `BFF_WS_PATH` 配置）
 - 订阅工位：连接后发送 `{type:'subscribe', payload:{workstation_code:'WS-XXX'}}`
-- 事件类型见 `@ips/shared` 的 `WS_EVENTS`（工卡状态/进度、管道、齐套、引擎日志、令号投产、预警）
+- 事件类型见 `@fmms/shared/ips` 的 `WS_EVENTS`（工卡状态/进度、管道、齐套、引擎日志、令号投产、预警）
 
 ## 环境变量
 

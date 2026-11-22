@@ -3,7 +3,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { getToken } from '@/auth/auth';
-import type { WsMessage } from '@ips/shared';
+import type { WsMessage } from '@fmms/shared/ips';
 
 export type IpsWsHandler = (msg: WsMessage) => void;
 

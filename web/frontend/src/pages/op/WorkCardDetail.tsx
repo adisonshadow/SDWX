@@ -100,6 +100,17 @@ export default function WorkCardDetail({
 
   const currentStep = sortedSteps[Math.min(stepPage, Math.max(sortedSteps.length - 1, 0))];
 
+  // 主屏当前工步同步给副屏（副屏据此只显示该工步的检测项）
+  useEffect(() => {
+    if (!currentStep?.process_step_id) return;
+    try {
+      localStorage.setItem(`op:selectedStep:${cardId}`, currentStep.process_step_id);
+    } catch {
+      // 忽略隐私模式/存储禁用
+    }
+    ctx.broadcastSelectStep?.(currentStep.process_step_id);
+  }, [cardId, currentStep?.process_step_id, ctx.broadcastSelectStep]);
+
   const handleAccept = async () => {
     try {
       await acceptWorkCard(cardId);

@@ -1,7 +1,7 @@
 /**
  * StationSelect — 工位选择（两步：类型 → 具体工位）
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Spin, Empty } from 'antd';
 import { useOPHeader } from '../../layout/OPHeaderContext';
 import { fetchWorkstations } from '../../api/opApi';
@@ -14,9 +14,12 @@ import {
 
 export default function StationSelect({
   onSelected,
+  onTypeChange,
   initialType,
 }: {
   onSelected: (code: string, type: WorkstationType, name: string) => void;
+  /** 类型变化时同步 URL（?type=...）；返回类型列表时传 undefined */
+  onTypeChange?: (type?: WorkstationType) => void;
   /** 已选定类型时直接进入该类型的工位列表（如「切换工位」后） */
   initialType?: WorkstationType;
 }) {
@@ -24,13 +27,16 @@ export default function StationSelect({
   const [stations, setStations] = useState<Workstation[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const autoSelectedRef = useRef<string | null>(null);
 
   useEffect(() => {
     setSelectedType(initialType ?? null);
+    autoSelectedRef.current = null;
   }, [initialType]);
 
   useEffect(() => {
     if (!selectedType) return;
+    autoSelectedRef.current = null;
     setLoading(true);
     setError('');
     fetchWorkstations(selectedType)
@@ -42,9 +48,27 @@ export default function StationSelect({
       .finally(() => setLoading(false));
   }, [selectedType]);
 
+  // 该类型只有一个工位时直接进入，不再让操作员点一次
+  useEffect(() => {
+    if (!selectedType || loading || error || stations.length !== 1) return;
+    const ws = stations[0];
+    if (!ws.station_code) return;
+    const type = (ws.station_type || selectedType) as WorkstationType;
+    const key = `${selectedType}:${ws.station_code}`;
+    if (autoSelectedRef.current === key) return;
+    autoSelectedRef.current = key;
+    onSelected(ws.station_code, type, ws.station_name);
+  }, [selectedType, loading, error, stations, onSelected]);
+
   useOPHeader({
     title: selectedType ? WORKSTATION_TYPE_LABELS[selectedType] : '选择工位类型',
-    onBack: selectedType ? () => setSelectedType(null) : undefined,
+    onBack: selectedType
+      ? () => {
+          setSelectedType(null);
+          autoSelectedRef.current = null;
+          onTypeChange?.(undefined);
+        }
+      : undefined,
   });
 
   if (!selectedType) {
@@ -56,7 +80,10 @@ export default function StationSelect({
                 key={type}
                 className="op-part-card"
                 style={{ textAlign: 'center', minHeight: 120, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
-                onClick={() => setSelectedType(type)}
+                onClick={() => {
+                  setSelectedType(type);
+                  onTypeChange?.(type);
+                }}
               >
                 <div className="op-part-name">{WORKSTATION_TYPE_LABELS[type]}</div>
               </div>
@@ -68,7 +95,7 @@ export default function StationSelect({
 
   return (
     <div className="op-body">
-        {loading ? (
+        {loading || (stations.length === 1 && !!stations[0]?.station_code) ? (
           <div style={{ textAlign: 'center', padding: 48 }}>
             <Spin size="large" />
           </div>
@@ -82,7 +109,7 @@ export default function StationSelect({
               <div
                 key={ws.id ?? ws.station_code}
                 className="op-part-card"
-                onClick={() => onSelected(ws.station_code, ws.station_type, ws.station_name)}
+                onClick={() => onSelected(ws.station_code, (ws.station_type || selectedType) as WorkstationType, ws.station_name)}
               >
                 <div className="op-part-name">{ws.station_name}</div>
                 <span className="op-part-badge pending">{ws.station_code}</span>

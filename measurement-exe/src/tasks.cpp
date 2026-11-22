@@ -286,6 +286,18 @@ HttpResult TaskService::acceptTaskInternal(const nlohmann::json& body, bool requ
     return reject(400, "DEVICE_TYPE_UNKNOWN", "未知的设备类型", taskIdPtr, devicePtr);
   }
 
+  // 静默模式目前只用于条码扫描枪：任务不上面板，扫码后直接回调。
+  bool silent = false;
+  if (body.contains("silent") && !body["silent"].is_null()) {
+    if (!body["silent"].is_boolean()) {
+      return reject(400, "SILENT_INVALID", "silent 必须是布尔值", taskIdPtr, devicePtr);
+    }
+    silent = body["silent"].get<bool>();
+  }
+  if (silent && deviceType != "barcode") {
+    return reject(400, "SILENT_UNSUPPORTED", "静默模式目前只支持条码扫描枪任务", taskIdPtr, devicePtr);
+  }
+
   if (!body.contains("params") || !body["params"].is_array() || body["params"].empty()) {
     return reject(400, "PARAMS_EMPTY", "params 不能为空", taskIdPtr, devicePtr);
   }
@@ -339,8 +351,11 @@ HttpResult TaskService::acceptTaskInternal(const nlohmann::json& body, bool requ
       }
     }
     if (mode_ == ProcessMode::Overwrite) {
+      // 静默任务和面板上的任务互不影响：新来的任务只替换同类中还没提交的。
       tasks_.erase(std::remove_if(tasks_.begin(), tasks_.end(),
-                                  [](const Task& task) { return task.phase == Phase::Pending; }),
+                                  [silent](const Task& task) {
+                                    return task.phase == Phase::Pending && task.silent == silent;
+                                  }),
                    tasks_.end());
     }
     focusLatest = mode_ != ProcessMode::Queue;
@@ -351,14 +366,16 @@ HttpResult TaskService::acceptTaskInternal(const nlohmann::json& body, bool requ
     task.context = std::move(context);
     task.items = std::move(items);
     task.phase = Phase::Pending;
+    task.silent = silent;
     task.deadlineMs = nowMs() + static_cast<long long>(timeoutSeconds_) * 1000LL;
     acceptedAt = task.acceptedAt;
     tasks_.push_back(std::move(task));
-    logEvent("accepted", "已接受", taskIdPtr, devicePtr, nullptr);
+    logEvent("accepted", silent ? "已接受（静默）" : "已接受", taskIdPtr, devicePtr, nullptr);
   }
-  notify(focusLatest);
+  // 静默任务不改变面板，也不把面板唤到前台。
+  if (!silent) notify(focusLatest);
   HttpResult result;
-  result.body = {{"taskId", taskId}, {"deviceType", deviceType}, {"acceptedAt", acceptedAt}};
+  result.body = {{"taskId", taskId}, {"deviceType", deviceType}, {"acceptedAt", acceptedAt}, {"silent", silent}};
   return result;
 }
 
@@ -540,6 +557,7 @@ TaskService::FinishJob TaskService::makeFinishJob(Task& task, bool completed, co
   job.deliveredOutcome = completed ? "completed" : "failed";
   job.errorCode = completed ? "" : errorCode;
   job.deliveredMessage = completed ? "测量完成，回调成功" : "测量失败，回调成功";
+  job.silent = task.silent;
   return job;
 }
 
@@ -570,7 +588,7 @@ CallbackPostResult TaskService::runFinish(FinishJob job) {
     }
     break;
   }
-  notify(false);
+  if (!job.silent) notify(false);
   return posted;
 }
 
@@ -881,6 +899,7 @@ bool TaskService::attachDeflectionValues(const std::map<std::string, double>& va
     return false;
   }
   bool filled = false;
+  bool changed = false;
   int matched = 0;
   std::string id;
   std::string deviceType;
@@ -895,6 +914,8 @@ bool TaskService::attachDeflectionValues(const std::map<std::string, double>& va
       for (auto& item : it->items) {
         auto found = values.find(item.code);
         if (found == values.end()) continue;
+        bool same = item.collected && item.value.is_number() && item.value.get<double>() == found->second;
+        if (!same) changed = true;
         item.value = found->second;
         item.collected = true;
         ++matched;
@@ -915,10 +936,14 @@ bool TaskService::attachDeflectionValues(const std::map<std::string, double>& va
     taskId = id;
   }
   if (filled) {
-    // 日志只记事件，不记测量值。
-    logEvent("collected", "挠度仪测量结果已填入（" + source + "）", &taskId, &deviceType, nullptr);
-    notify(false);
-    message = "已填入当前挠度任务";
+    if (changed) {
+      // 日志只记事件，不记测量值。
+      logEvent("collected", "挠度仪测量结果已填入（" + source + "）", &taskId, &deviceType, nullptr);
+      notify(false);
+      message = "已填入当前挠度任务";
+    } else {
+      message = "挠度测量值未变化";
+    }
   }
   return filled;
 }
@@ -930,34 +955,59 @@ bool TaskService::attachBarcode(const std::string& value, std::string& message) 
   }
   bool filled = false;
   bool changed = false;
+  bool silent = false;
   std::string taskId;
   std::string deviceType;
   {
     std::lock_guard<std::mutex> lock(mu_);
+    Task* silentTask = nullptr;
+    Task* visibleTask = nullptr;
+    bool finishingBarcode = false;
     for (auto it = tasks_.rbegin(); it != tasks_.rend(); ++it) {
       if (it->deviceType != "barcode") continue;
       if (it->phase != Phase::Pending) {
-        message = "当前条码任务正在提交，无法写入";
-        return false;
+        finishingBarcode = true;
+        continue;
       }
       auto item = std::find_if(it->items.begin(), it->items.end(),
                                [](const Item& candidate) { return candidate.code == "barcode"; });
       if (item == it->items.end()) continue;
-      changed = !(item->collected && item->value.is_string() && item->value.get<std::string>() == value);
-      item->value = value;
-      item->collected = true;
-      taskId = it->taskId;
-      deviceType = it->deviceType;
-      filled = true;
-      message = changed ? "已填入条码" : "条码未变化";
-      break;
+      // 静默任务优先消费扫码：扫码后直接回调，不要求操作员再点提交。
+      if (it->silent) {
+        silentTask = &*it;
+        break;
+      }
+      if (!visibleTask) visibleTask = &*it;
     }
-    if (!filled) message = "没有待处理的条码采集任务";
+    Task* task = silentTask ? silentTask : visibleTask;
+    if (!task) {
+      message = finishingBarcode ? "当前条码任务正在提交，无法写入" : "没有待处理的条码采集任务";
+      return false;
+    }
+    auto item = std::find_if(task->items.begin(), task->items.end(),
+                             [](const Item& candidate) { return candidate.code == "barcode"; });
+    if (item == task->items.end()) {
+      message = "当前条码任务没有条码采集项";
+      return false;
+    }
+    changed = !(item->collected && item->value.is_string() && item->value.get<std::string>() == value);
+    item->value = value;
+    item->collected = true;
+    taskId = task->taskId;
+    deviceType = task->deviceType;
+    silent = task->silent;
+    filled = true;
+    if (silent) {
+      finishQueue_.push_back(makeFinishJob(*task, true, "", ""));
+      message = "已识别，正在回调";
+    } else {
+      message = changed ? "已填入条码" : "条码未变化";
+    }
   }
-  if (filled && changed) {
+  if (filled) {
     // 日志只记事件，不记条码内容。
-    logEvent("collected", "条码已自动填入", &taskId, &deviceType, nullptr);
-    notify(false);
+    logEvent("collected", silent ? "静默条码已识别，直接回调" : "条码已自动填入", &taskId, &deviceType, nullptr);
+    if (!silent) notify(false);
   }
   return filled;
 }
@@ -1130,8 +1180,17 @@ HttpResult TaskService::testGet(const std::string& taskId) const {
           {"value", item.collected ? item.value : nlohmann::json(nullptr)},
       });
     }
+    // 测试接口顺便回传面板会显示的测量目标，便于自动化校验字段名、顺序和隐藏规则。
+    nlohmann::json targets = nlohmann::json::array();
+    for (const auto& field : listContextFields(task.context)) {
+      targets.push_back({{"label", field.label}, {"value", field.value}});
+    }
     HttpResult result;
-    result.body = {{"taskId", task.taskId}, {"deviceType", task.deviceType}, {"items", std::move(items)}};
+    result.body = {{"taskId", task.taskId},
+                   {"deviceType", task.deviceType},
+                   {"silent", task.silent},
+                   {"items", std::move(items)},
+                   {"targets", std::move(targets)}};
     return result;
   }
   return httpError(404, "TASK_NOT_FOUND", "未找到任务");
@@ -1142,6 +1201,8 @@ std::vector<TaskView> TaskService::views() const {
   std::vector<TaskView> views;
   views.reserve(tasks_.size());
   for (auto it = tasks_.rbegin(); it != tasks_.rend(); ++it) {
+    // 静默任务不在主面板显示，也不参与切换和关闭。
+    if (it->silent) continue;
     const DeviceDef* device = findDevice(it->deviceType);
     TaskView view;
     view.taskId = it->taskId;
@@ -1205,6 +1266,9 @@ void TaskService::tick() {
         jobs.push_back(makeFinishJob(task, false, "TIMEOUT", "等待操作员在设备上确认结果超时"));
       }
     }
+    // 扫码触发的静默提交在这里串行发出，不占用界面线程。
+    for (auto& job : finishQueue_) jobs.push_back(std::move(job));
+    finishQueue_.clear();
   }
   for (auto& job : jobs) runFinish(std::move(job));
 }

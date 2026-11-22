@@ -38,6 +38,8 @@ export interface WorkCard {
   card_name: string;
   station_type: string;
   wbs_node_id?: string;
+  /** IPS 工序实例（StepInstance 的父） */
+  operation_instance_id?: string;
   status: WorkCardStatus;
   product_code?: string;
   product_name?: string;
@@ -85,6 +87,8 @@ export interface WbsNode {
   wbs_name: string;
   parent_id?: string;
   node_level: number;
+  /** 所属车间令号（创建 WBS 时必须给真实 id，C12 不再用占位） */
+  workshop_order_id?: string;
   sort_order?: number;
   process_code?: string;
   process_name?: string;
@@ -112,6 +116,8 @@ export interface InspectionItem {
   item_code: string;
   item_name: string;
   wbs_node_id?: string;
+  /** IPS 标准工序工步（InspectionItem.processStepId） */
+  process_step_id?: string;
   work_step_id?: string;
   part_code?: string;
   item_type?: string;
@@ -141,6 +147,8 @@ export interface InspectionImage {
 export interface InspectionRecord {
   id?: string;
   work_card_id?: string;
+  /** IPS 工步实例（StepInstance.id），与检测项 process_step_id 对应 */
+  step_instance_id?: string;
   part_id?: string;
   inspection_item_id?: string;
   measure_tool_id?: string;
@@ -202,15 +210,30 @@ export interface LineStock {
   updated_at?: string;
 }
 
-/** 线边库物料 */
+/**
+ * 线边库库存明细。
+ *
+ * 一条记录 = 某库中「某一批零件」的结存：优先按件条码 + 来源工卡零件定位，
+ * 没有条码时才退化为按物料编码汇总。`quantity` 可大于 1（同一工卡零件行多件）。
+ */
 export interface LineStockItem {
   id?: string;
   stock_id: string;
   part_code: string;
   part_name?: string;
   quantity: number;
-  min_quantity?: number;
-  max_quantity?: number;
+  /** 件条码（来自 WorkCardPart.barcode）；有值时与 source_part_id 一起构成批次键 */
+  barcode?: string;
+  /** 来源工卡 */
+  source_card_id?: string;
+  /** 来源工卡零件行 */
+  source_part_id?: string;
+  /** IN_STOCK / PENDING_INSPECT / FROZEN */
+  status?: string;
+  /** 计量单位 */
+  unit?: string;
+  /** 货位 */
+  bin_code?: string;
   remark?: string;
   created_at?: string;
   updated_at?: string;
@@ -222,6 +245,8 @@ export interface WorkCardPart {
   work_card_id: string;
   part_code: string;
   part_name: string;
+  /** 零件型号（IPS WorkCardPart.model） */
+  model?: string;
   barcode?: string;
   scan_barcode?: string;
   category?: string;
@@ -236,6 +261,10 @@ export interface WorkCardPart {
   disposal_remark?: string;
   sort_order?: number;
   parent_part_id?: string;
+  /** 收发状态（独立于检测/处置状态）：PENDING / IN_STOCK / WAITING_OUTSOURCE / OUTSOURCED / RETURNED / SCRAPPED / TO_WAREHOUSE / ISSUED */
+  logistics_status?: string | null;
+  /** 当前所在库存明细行（出库后置空） */
+  stock_item_id?: string | null;
   remark?: string;
   created_at?: string;
   updated_at?: string;
@@ -257,6 +286,7 @@ export interface OutsourceOrder {
   quantity: number;
   send_date?: string;
   receive_date?: string;
+  accepted_at?: string;
   remark?: string;
   created_at?: string;
   updated_at?: string;
@@ -288,12 +318,26 @@ export interface InventoryTransaction {
   stock_id?: string;
   part_code: string;
   part_name?: string;
-  transaction_type: 'inbound' | 'outbound' | string;
+  transaction_type: 'stock_in' | 'stock_out' | 'transfer' | string;
   quantity: number;
   unit?: string;
   operator_id?: string;
   operator_name?: string;
   transaction_time: string;
+  /** 工卡 / 工卡零件行（追溯主键） */
+  work_card_id?: string;
+  work_card_part_id?: string;
+  /** 本次动作涉及的库存明细行 */
+  stock_item_id?: string;
+  /** 来源单据：WORK_CARD / OUTSOURCING / SCRAP / HANDOVER / COUNT */
+  source_doc_type?: string;
+  source_doc_no?: string;
+  /** 移库目标库 */
+  target_stock_id?: string;
+  /** 业务动作 code，见 inboundReason 字典 */
+  reason?: string;
+  /** 相关条码 */
+  related_barcode?: string;
   remark?: string;
   created_at?: string;
   updated_at?: string;
@@ -375,6 +419,8 @@ export interface WorkStep {
   step_code?: string;
   step_name?: string;
   wbs_node_id?: string;
+  /** IPS 标准工序工步 id（StepInstance.processStepId）；检测项按它关联 */
+  process_step_id?: string;
   operation_content?: string;
   quality_standard?: string;
   tool_code?: string;
@@ -405,6 +451,8 @@ export interface AgvTask {
   taskNo: string;
   fromStation: string;
   toStation: string;
+  /** 关联工卡（立库交接/收发转运） */
+  workCardId?: string;
   inboundRequestTime?: string;
   outboundRequestTime?: string;
   completedTime?: string;
@@ -428,14 +476,14 @@ export interface InspectionResultItem {
   collected_by?: 'auto' | 'manual';
 }
 
-/** 工卡检测结果汇总 */
+/** 工卡检测结果汇总（结果值统一用 PASS / FAIL / PENDING） */
 export interface InspectionResultData {
   items: InspectionResultItem[];
   summary: {
     total: number;
-    qualified: number;
-    unqualified: number;
-    pending: number;
+    PASS: number;
+    FAIL: number;
+    PENDING: number;
   };
 }
 

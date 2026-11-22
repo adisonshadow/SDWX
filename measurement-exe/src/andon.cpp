@@ -110,6 +110,8 @@ std::string pickText(const nlohmann::json& root, const nlohmann::json* source, s
   return "";
 }
 
+std::string jsonMessageText(const nlohmann::json& root);
+
 bool parseAndonBody(const std::string& body, AndonStatus& out, std::string& error) {
   nlohmann::json root;
   try {
@@ -127,7 +129,8 @@ bool parseAndonBody(const std::string& body, AndonStatus& out, std::string& erro
 
   const nlohmann::json* value = findStatusValue(root, source);
   if (!value) {
-    error = "返回的 JSON 没有 status 字段";
+    std::string message = jsonMessageText(root);
+    error = message.empty() ? "返回的 JSON 没有 status 字段" : message;
     return false;
   }
 
@@ -155,8 +158,78 @@ bool parseAndonBody(const std::string& body, AndonStatus& out, std::string& erro
   return true;
 }
 
+std::string jsonMessageText(const nlohmann::json& root) {
+  if (!root.is_object()) return "";
+  for (const char* key : {"message", "msg", "error", "detail"}) {
+    auto it = root.find(key);
+    if (it != root.end() && it->is_string()) {
+      std::string text = trimText(it->get<std::string>());
+      if (!text.empty()) return text;
+    }
+  }
+  return "";
+}
+
+// 只保留协议和主机端口，错误提示里不带一长串路径和查询参数。
+std::string endpointOf(const std::string& url) {
+  std::string text = url;
+  size_t scheme = text.find("://");
+  if (scheme != std::string::npos) text = text.substr(scheme + 3);
+  size_t slash = text.find('/');
+  if (slash != std::string::npos) text = text.substr(0, slash);
+  return text.empty() ? url : text;
+}
+
+std::string describeHttpFailure(const HttpClientResult& http, const std::string& url) {
+  if (!http.body.empty()) {
+    try {
+      auto root = nlohmann::json::parse(http.body);
+      std::string message = jsonMessageText(root);
+      if (!message.empty()) return message;
+      if (root.is_object() && root.contains("code") && root["code"].is_number_integer()) {
+        return "服务器返回 code " + std::to_string(root["code"].get<int>());
+      }
+    } catch (...) {
+    }
+  }
+  if (http.status != 0) {
+    std::string text = "服务器返回 HTTP " + std::to_string(http.status);
+    std::string snippet = truncateUtf8(trimText(http.body), 120);
+    if (!snippet.empty()) text += "：" + snippet;
+    return text;
+  }
+  return http.error + "（" + endpointOf(url) + "）";
+}
+
 bool startsWithHttp(const std::string& url) {
   return url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0;
+}
+
+std::string urlEncodeComponent(const std::string& text) {
+  static const char* hex = "0123456789ABCDEF";
+  std::string out;
+  out.reserve(text.size());
+  for (unsigned char ch : text) {
+    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+        || ch == '-' || ch == '_' || ch == '.' || ch == '~') {
+      out.push_back(static_cast<char>(ch));
+    } else {
+      out.push_back('%');
+      out.push_back(hex[ch >> 4]);
+      out.push_back(hex[ch & 0x0F]);
+    }
+  }
+  return out;
+}
+
+/** 轮询 URL 自动追加 workstation_code；地址里已有 query 时用 & 连接。 */
+std::string withWorkstationCode(const std::string& url, const std::string& workstationCode) {
+  if (workstationCode.empty()) return url;
+  std::string result = url;
+  result += url.find('?') == std::string::npos ? '?' : '&';
+  result += "workstation_code=";
+  result += urlEncodeComponent(workstationCode);
+  return result;
 }
 
 }  // namespace
@@ -200,7 +273,7 @@ void AndonService::run() {
     }
     long long now = nowMs();
     if (pollRequested_.exchange(false) || now >= nextPollMs_) {
-      pollOnce(snapshot.apiUrl, false);
+      pollOnce(snapshot.apiUrl, snapshot.workstationCode, false);
       nextPollMs_ = nowMs() + static_cast<long long>(snapshot.pollSeconds) * 1000;
     } else {
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -208,13 +281,14 @@ void AndonService::run() {
   }
 }
 
-void AndonService::pollOnce(const std::string& url, bool manual) {
+void AndonService::pollOnce(const std::string& apiUrl, const std::string& workstationCode, bool manual) {
   std::lock_guard<std::mutex> pollLock(pollMu_);
   AndonStatus parsed;
   std::string error;
   std::string body;
   bool ok = false;
-  if (url.empty()) {
+  const std::string url = withWorkstationCode(apiUrl, workstationCode);
+  if (apiUrl.empty()) {
     error = "API 地址为空";
   } else {
     HttpClientResult http = httpGetText(url, 5000);
@@ -222,7 +296,7 @@ void AndonService::pollOnce(const std::string& url, bool manual) {
     if (http.ok) {
       ok = parseAndonBody(body, parsed, error);
     } else {
-      error = http.error;
+      error = describeHttpFailure(http, url);
     }
   }
 
@@ -232,7 +306,7 @@ void AndonService::pollOnce(const std::string& url, bool manual) {
   AndonConfig config;
   {
     std::lock_guard<std::mutex> lock(mu_);
-    if (!manual && (!config_.enabled || config_.apiUrl != url)) return;
+    if (!manual && (!config_.enabled || config_.apiUrl != apiUrl)) return;
     previous = status_.light;
     config = config_;
     status_.lastPollAt = localClock();
@@ -279,6 +353,11 @@ void AndonService::loadConfig() {
         const auto& a = root["andon"];
         if (a.contains("enabled") && a["enabled"].is_boolean()) config.enabled = a["enabled"].get<bool>();
         if (a.contains("apiUrl") && a["apiUrl"].is_string()) config.apiUrl = trimText(a["apiUrl"].get<std::string>());
+        if (root.contains("workstationCode") && root["workstationCode"].is_string()) {
+          config.workstationCode = trimText(root["workstationCode"].get<std::string>());
+        } else if (a.contains("workstationCode") && a["workstationCode"].is_string()) {
+          config.workstationCode = trimText(a["workstationCode"].get<std::string>());
+        }
         if (a.contains("pollSeconds") && a["pollSeconds"].is_number_integer()) {
           int seconds = a["pollSeconds"].get<int>();
           if (seconds >= 2 && seconds <= 3600) config.pollSeconds = seconds;
@@ -346,6 +425,7 @@ void AndonService::saveConfig() const {
     } catch (...) {
     }
   }
+  root["workstationCode"] = config.workstationCode;
   root["andon"] = {
       {"enabled", config.enabled},
       {"apiUrl", config.apiUrl},
@@ -374,14 +454,11 @@ AndonStatus AndonService::status() const {
   return status_;
 }
 
-bool AndonService::applySettings(bool enabled, const std::string& apiUrl, int pollSeconds, std::string& errorCode,
+bool AndonService::applySettings(bool enabled, const std::string& apiUrl, int pollSeconds,
+                                 const std::string& workstationCode, std::string& errorCode,
                                  std::string& errorMessage) {
   std::string url = trimText(apiUrl);
-  if (enabled && url.empty()) {
-    errorCode = "ANDON_URL_REQUIRED";
-    errorMessage = "启用安灯时必须填写安灯查询 API 地址";
-    return false;
-  }
+  std::string station = trimText(workstationCode);
   if (!url.empty() && !startsWithHttp(url)) {
     errorCode = "ANDON_URL_INVALID";
     errorMessage = "API 地址必须以 http:// 或 https:// 开头";
@@ -397,6 +474,7 @@ bool AndonService::applySettings(bool enabled, const std::string& apiUrl, int po
     std::lock_guard<std::mutex> lock(mu_);
     config_.enabled = enabled;
     config_.apiUrl = url;
+    config_.workstationCode = station;
     config_.pollSeconds = pollSeconds;
     status_.enabled = enabled;
     if (!enabled) {
@@ -416,11 +494,13 @@ bool AndonService::applySettings(bool enabled, const std::string& apiUrl, int po
 
 HttpResult AndonService::pollNow() {
   std::string url;
+  std::string workstationCode;
   {
     std::lock_guard<std::mutex> lock(mu_);
     url = config_.apiUrl;
+    workstationCode = config_.workstationCode;
   }
-  pollOnce(url, true);
+  pollOnce(url, workstationCode, true);
   HttpResult result;
   result.body = statusJson();
   return result;
@@ -431,6 +511,7 @@ nlohmann::json AndonService::statusJson() const {
   return {
       {"enabled", status_.enabled},
       {"apiUrl", config_.apiUrl},
+      {"workstationCode", config_.workstationCode},
       {"pollSeconds", config_.pollSeconds},
       {"light", lightKey(status_.light)},
       {"lightText", lightName(status_.light)},

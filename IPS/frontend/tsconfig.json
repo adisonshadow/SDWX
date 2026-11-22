@@ -19,8 +19,8 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["src/*"],
-      "@ips/shared": ["../packages/shared/src"],
-      "@ips/shared/*": ["../packages/shared/src/*"]
+      "@fmms/shared/ips": ["../../packages/shared/src/ips"],
+      "@fmms/shared/ips/*": ["../../packages/shared/src/ips/*"]
     }
   },
   "include": ["src"]

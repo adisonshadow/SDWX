@@ -27,7 +27,7 @@
 | 工卡零件 | `IPS/production/WorkCardPart` | |
 | 委外 | `IPS/production/WorkCardOutsourcing` | 不再写 `fmms/service/OutsourceOrder`。补了 `orderNo`、`partCode`、`partName`、`quantity`、`operatorName` |
 | 报废 | `IPS/production/ScrapRecord` | |
-| 线边库 / 物料 / 流水 | `IPS/logistics/LineStock`、`LineStockItem`、`InventoryTransaction` | |
+| 线边库 / 物料 / 流水 | `IPS/logistics/LineStock`、`LineStockItem`、`InventoryTransaction` | 2026-11-22 已扩展件级/单据字段：`LineStockItem` 增条码/来源工卡/来源零件/状态/单位/货位；`InventoryTransaction` 增工卡/零件/单据/动作/目标库；`WorkCardPart` 增收发状态；`Material` 增 `binCode`（默认货位，C9）。字段清单与迁移脚本见 `docs/部署与联调手册.md` §10.1 |
 | 形迹盘 | `IPS/logistics/TrayTemplate`、`TraySlot` | 槽位状态字段是 `slotStatus` |
 | 现场呼叫 | `IPS/service/NotificationLog` | 补了 `workstationId` |
 | AGV | `IPS/service/AgvTask` | |
@@ -47,7 +47,7 @@
 
 不再把 IPS 工卡复制到 `fmms/production/WorkCard`。`POST /api/hooks/ips-workcard` 和 `IPS_HOOK_TOKEN` 已去掉。派工就是 IPS 工卡变为可执行，工位直接改这张工卡。
 
-IPS 仓库的类型和路径在 `/Volumes/dev/SDQLJ_GJXL/IPS/packages/shared/src/types.ts`、`routes.ts`。
+IPS 仓库的类型和路径在根 `packages/shared/src/ips/types.ts`、`routes.ts`（包入口 `@fmms/shared/ips`）。
 
 ---
 

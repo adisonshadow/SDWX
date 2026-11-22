@@ -18,7 +18,7 @@ Windows 7 及以上的托盘程序。新呼叫出现在屏幕右上角：先是�
 
 ## 接收
 
-每 4 秒读取呼叫类型、未结束的流水和当前用户角色。类型上的 `roleIds` 与用户角色有交集才出现。`soundEnabled` 为真时按 `soundKey` 播放 `beep`、`alarm` 或 `chime`。
+每 4 秒读取呼叫类型、未结束的流水和当前用户角色。类型上的 `roleIds` 与用户角色有交集才出现；`roleIds` 留空表示所有角色都收。未结束的呼叫全被角色过滤掉时，面板顶部会提示「有 N 条呼叫不属于当前账号的角色」，不要让它看起来像坏了。`soundEnabled` 为真时按 `soundKey` 播放 `beep`、`alarm` 或 `chime`。
 
 已接受写入 `acceptedBy`、`acceptedAt`，并把 `isResponded` 设为 true。处理完成写入 `completedAt`，同样把 `isResponded` 设为 true。已取消只改状态。
 

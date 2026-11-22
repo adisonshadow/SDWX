@@ -38,6 +38,7 @@ function OPShellInner() {
     setSelectedCardId,
     setWorkstationType,
     setSelectedPartId,
+    setSelectedStepId,
     setSecondaryTab,
     setSecondaryOnline,
   } = useOpContext();
@@ -72,16 +73,19 @@ function OPShellInner() {
       const payload = e.data?.payload;
       if (event === 'selectCard') {
         setSelectedCardId(payload?.workCardId);
+        setSelectedStepId?.(undefined);
         if (payload?.workstationType) {
           setWorkstationType(payload.workstationType);
         }
       } else if (event === 'deselectCard') {
         setSelectedCardId(undefined);
+        setSelectedStepId?.(undefined);
       } else if (event === 'switchStation') {
         const nextType = payload?.workstationType as WorkstationType | undefined;
         setWorkstationType(nextType);
         setSelectedCardId(undefined);
         setSelectedPartId(undefined);
+        setSelectedStepId?.(undefined);
         // 副屏（及主屏若收到自己广播）同步本地配置，避免旧 station_type 回写
         if (!isMain) {
           void updateConfig({
@@ -92,6 +96,8 @@ function OPShellInner() {
         }
       } else if (event === 'selectPart') {
         setSelectedPartId(payload?.partId);
+      } else if (event === 'selectStep') {
+        setSelectedStepId?.(payload?.processStepId);
       } else if (event === 'navigate') {
         setSecondaryTab(payload?.tab);
       } else if (event === 'secondaryOnline' || event === 'secondaryHeartbeat') {
@@ -110,6 +116,7 @@ function OPShellInner() {
     setSelectedCardId,
     setWorkstationType,
     setSelectedPartId,
+    setSelectedStepId,
     setSecondaryTab,
     setSecondaryOnline,
     updateConfig,

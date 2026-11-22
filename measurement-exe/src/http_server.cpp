@@ -163,9 +163,17 @@ bool HttpServer::start(TaskService& tasks, EndoscopeService& endoscope, AndonSer
       }
       pollSeconds = static_cast<int>(body["pollSeconds"].get<long long>());
     }
+    std::string workstationCode = current.workstationCode;
+    if (body.contains("workstationCode")) {
+      if (!body["workstationCode"].is_string()) {
+        writeResult(res, httpError(400, "ANDON_WORKSTATION_INVALID", "workstationCode 必须是字符串"));
+        return;
+      }
+      workstationCode = body["workstationCode"].get<std::string>();
+    }
     std::string code;
     std::string message;
-    if (!andon.applySettings(enabled, apiUrl, pollSeconds, code, message)) {
+    if (!andon.applySettings(enabled, apiUrl, pollSeconds, workstationCode, code, message)) {
       writeResult(res, httpError(400, code, message));
       return;
     }
@@ -546,58 +554,37 @@ bool HttpServer::start(TaskService& tasks, EndoscopeService& endoscope, AndonSer
       }
       config.unitId = body["unitId"].get<int>();
     }
-    if (body.contains("function")) {
-      if (!body["function"].is_number_integer()) {
-        reject("DEFLECTION_FUNCTION_INVALID", "功能码必须是 3 或 4");
+    if (body.contains("source")) {
+      if (!body["source"].is_string()) {
+        reject("DEFLECTION_SOURCE_INVALID", "读取内容必须是 history 或 current");
         return;
       }
-      config.function = body["function"].get<int>();
+      config.source = body["source"].get<std::string>();
     }
-    if (body.contains("startRegister")) {
-      if (!body["startRegister"].is_number_integer()) {
-        reject("DEFLECTION_START_RANGE", "起始寄存器必须是 0 到 65535");
+    if (body.contains("historyIndex")) {
+      if (!body["historyIndex"].is_number_integer()) {
+        reject("DEFLECTION_INDEX_RANGE", "历史序号必须是 1 到 20");
         return;
       }
-      config.startRegister = body["startRegister"].get<int>();
+      config.historyIndex = body["historyIndex"].get<int>();
     }
-    if (body.contains("registerCount")) {
-      if (!body["registerCount"].is_number_integer()) {
-        reject("DEFLECTION_COUNT_RANGE", "寄存器数量必须是 1 到 125");
+    if (body.contains("pointIndex")) {
+      if (!body["pointIndex"].is_number_integer()) {
+        reject("DEFLECTION_POINT_RANGE", "测点必须是 0（全部）到 7");
         return;
       }
-      config.registerCount = body["registerCount"].get<int>();
+      config.pointIndex = body["pointIndex"].get<int>();
     }
-    if (body.contains("dataType")) {
-      if (!body["dataType"].is_string()) {
-        reject("DEFLECTION_DATA_TYPE_INVALID", "数据类型必须是 int16、uint16、int32、uint32 或 float32");
+    if (body.contains("spanMm")) {
+      if (!body["spanMm"].is_number()) {
+        reject("DEFLECTION_SPAN_RANGE", "测量跨距必须是 0 到 100000 mm");
         return;
       }
-      config.dataType = body["dataType"].get<std::string>();
-    }
-    if (body.contains("byteOrder")) {
-      if (!body["byteOrder"].is_string()) {
-        reject("DEFLECTION_BYTE_ORDER_INVALID", "字节序必须是 ABCD、CDAB、BADC 或 DCBA");
-        return;
-      }
-      config.byteOrder = body["byteOrder"].get<std::string>();
-    }
-    if (body.contains("mapping")) {
-      if (!body["mapping"].is_string()) {
-        reject("DEFLECTION_MAPPING_INVALID", "mapping 必须是字符串");
-        return;
-      }
-      config.mapping = body["mapping"].get<std::string>();
-    }
-    if (body.contains("scale")) {
-      if (!body["scale"].is_number()) {
-        reject("DEFLECTION_SCALE_RANGE", "单位换算系数必须是数字");
-        return;
-      }
-      config.scale = body["scale"].get<double>();
+      config.spanMm = body["spanMm"].get<double>();
     }
     if (body.contains("pollMs")) {
       if (!body["pollMs"].is_number_integer()) {
-        reject("DEFLECTION_POLL_RANGE", "轮询间隔必须是 100 到 60000 毫秒");
+        reject("DEFLECTION_POLL_RANGE", "轮询间隔必须是 200 到 60000 毫秒");
         return;
       }
       config.pollMs = body["pollMs"].get<int>();
@@ -791,7 +778,7 @@ bool HttpServer::start(TaskService& tasks, EndoscopeService& endoscope, AndonSer
       }
       if (!body.is_object() || !body.contains("registers") || !body["registers"].is_array() ||
           body["registers"].empty()) {
-        writeResult(res, httpError(400, "DEFLECTION_FRAME_INVALID", "需要非空的 registers 数组"));
+        writeResult(res, httpError(400, "DEFLECTION_FRAME_INVALID", "需要 112 个寄存器的 registers 数组"));
         return;
       }
       std::vector<int> registers;
@@ -805,13 +792,27 @@ bool HttpServer::start(TaskService& tasks, EndoscopeService& endoscope, AndonSer
       }
       std::string code;
       std::string message;
-      if (!deflection.injectRegisters(registers, code, message)) {
+      if (!deflection.injectRecord(registers, code, message)) {
         writeResult(res, httpError(400, code, message));
         return;
       }
       HttpResult result;
       result.body = deflection.statusJson();
       result.body["injected"] = true;
+      result.body["message"] = message;
+      writeResult(res, result);
+    });
+    server.Post("/api/measurement/test/deflection/simulate", [&deflection](const httplib::Request&,
+                                                                          httplib::Response& res) {
+      std::string code;
+      std::string message;
+      if (!deflection.simulateRecord(code, message)) {
+        writeResult(res, httpError(400, code, message));
+        return;
+      }
+      HttpResult result;
+      result.body = deflection.statusJson();
+      result.body["simulated"] = true;
       result.body["message"] = message;
       writeResult(res, result);
     });

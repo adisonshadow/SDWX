@@ -183,6 +183,13 @@ async function demoRepairLink(token: string) {
 }
 
 async function main() {
+  // P10：旧 seed 写的是旧口径数据（占位/旧枚举），演示统一用 IPS seed:demo；
+  // 确需运行旧脚本时加 --legacy。C12 起创建工卡必须带真实令号/工序实例，旧脚本不再兼容。
+  if (!process.argv.includes('--legacy')) {
+    console.log('旧 seed 已停用：请使用 `pnpm --filter @ips/backend run seed:demo`。');
+    console.log('如确需运行旧脚本，请加 --legacy（可能写入旧口径数据）。');
+    return;
+  }
   const token = await getToken();
   if (!token) throw new Error('token 获取失败');
   console.log('token OK\n');
@@ -314,12 +321,13 @@ async function main() {
     { item_code: 'INS-006', item_name: '密封槽真圆度', measure_tool_code: 'MT-002', nominal_value: 0, upper_tolerance: 0.01, lower_tolerance: 0, unit: 'mm', sort_order: 6, require_photo: false, inspection_method: 'auto', quality_criteria: '≤0.01' },
     { item_code: 'INS-007', item_name: '表面裂纹检查', measure_tool_code: undefined, sort_order: 7, require_photo: true, inspection_method: 'manual', quality_criteria: '目视无裂纹' },
   ];
-  for (const it of insItems) {
+  for (const [index, it] of insItems.entries()) {
     await ensure(
       token,
       'InspectionItem',
       { item_code: it.item_code },
-      { id: id('ii'), wbs_node_id: wbsInsId, ...it },
+      // IPS-014：检测项必须带 partCode，且与工卡零件同编码（P-INS-00x）
+      { id: id('ii'), wbs_node_id: wbsInsId, part_code: `P-INS-${String(index + 1).padStart(3, '0')}`, ...it },
       `${it.item_code} ${it.item_name}`,
     );
   }
@@ -359,8 +367,8 @@ async function main() {
       console.log('  ↺ 该工卡已有检测记录，跳过');
     } else {
       const sampleResults = [
-        { item_code: 'INS-001', result: 'qualified', measured_value: 25.01 },
-        { item_code: 'INS-002', result: 'qualified', measured_value: 0.012 },
+        { item_code: 'INS-001', result: 'PASS', measured_value: 25.01 },
+        { item_code: 'INS-002', result: 'PASS', measured_value: 0.012 },
       ];
       for (const sr of sampleResults) {
         const item = await findOne(token, 'InspectionItem', { item_code: sr.item_code });

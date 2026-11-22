@@ -23,7 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EADAF_ROUTES } from '@ips/shared';
+import { EADAF_ROUTES } from '@fmms/shared/ips';
 import { eadafClient } from '../eadaf/EADAFClient.js';
 import { ENTITY_FIELDS } from './demo-fields.js';
 
@@ -176,6 +176,16 @@ const STATIONS: StationDef[] = [
 ];
 
 type MaterialDef = { key: string; materialNo: string; name: string; nodeType: string; independentRepair: boolean };
+
+/** C9：货位放 IPS 物料主数据；按物料类型给演示默认货位 */
+const BIN_BY_NODE: Record<string, string> = {
+  LANDING_GEAR: 'D-01',
+  MAJOR_ASSEMBLY: 'D-02',
+  PRIMARY_PART: 'D-03',
+  PART_LARGE: 'D-04',
+  PART_SMALL: 'D-05',
+  COLLABORATION: 'D-06',
+};
 const MATERIALS: MaterialDef[] = [
   { key: 'MLG', materialNo: 'MAT-LG-A320-MLG', name: 'A320 主起落架总成', nodeType: 'LANDING_GEAR', independentRepair: true },
   { key: 'STRUT', materialNo: 'MAT-LG-STRUT', name: '主支柱筒体总成', nodeType: 'MAJOR_ASSEMBLY', independentRepair: true },
@@ -875,7 +885,13 @@ async function main(): Promise<void> {
       m.key,
       await create(
         R.material,
-        { materialNo: m.materialNo, name: m.name, nodeType: m.nodeType, independentRepair: m.independentRepair },
+        {
+          materialNo: m.materialNo,
+          name: m.name,
+          nodeType: m.nodeType,
+          independentRepair: m.independentRepair,
+          binCode: BIN_BY_NODE[m.nodeType] ?? 'D-09',
+        },
         `物料 ${m.materialNo}`,
       ),
     );
@@ -954,6 +970,8 @@ async function main(): Promise<void> {
   /* ── 5.4 检验项 ── */
   section('检验项定义（公差项 / 人工判定项）');
   const itemId = new Map<string, string>();
+  /** 检测项 → 所属标准工步（processStepId），写检验记录前校验工步一致 */
+  const itemStepById = new Map<string, string>();
   for (const item of ITEMS) {
     const material = MATERIALS.find((m) => m.key === item.materialKey);
     const op = OPS.find((o) => o.operationNo === item.opNo);
@@ -961,29 +979,28 @@ async function main(): Promise<void> {
     const steps = stepsByOp.get(item.opNo);
     const stepId = steps?.[2]?.id;
     if (!stepId) continue;
-    itemId.set(
-      item.key,
-      await create(
-        R.inspectionItem,
-        {
-          name: item.name,
-          inspectionType: item.type,
-          processStepId: stepId,
-          sortOrder: ITEMS.filter((i) => i.opNo === item.opNo).indexOf(item) + 1,
-          nominalValue: item.nominal,
-          upperTolerance: item.upper,
-          lowerTolerance: item.lower,
-          unit: item.unit,
-          itemCode: `INS-${item.opNo.replace('OP-', '')}-${item.key}`,
-          partCode: material.materialNo,
-          measureToolCode: item.tool,
-          requirePhoto: item.photo ?? false,
-          inspectionMethod: item.type === 'manual' ? 'manual' : 'auto',
-          qualityCriteria: item.criteria,
-        },
-        `检验项 ${item.name}`,
-      ),
+    const itemPk = await create(
+      R.inspectionItem,
+      {
+        name: item.name,
+        inspectionType: item.type,
+        processStepId: stepId,
+        sortOrder: ITEMS.filter((i) => i.opNo === item.opNo).indexOf(item) + 1,
+        nominalValue: item.nominal,
+        upperTolerance: item.upper,
+        lowerTolerance: item.lower,
+        unit: item.unit,
+        itemCode: `INS-${item.opNo.replace('OP-', '')}-${item.key}`,
+        partCode: material.materialNo,
+        measureToolCode: item.tool,
+        requirePhoto: item.photo ?? false,
+        inspectionMethod: item.type === 'manual' ? 'manual' : 'auto',
+        qualityCriteria: item.criteria,
+      },
+      `检验项 ${item.name}`,
     );
+    itemId.set(item.key, itemPk);
+    itemStepById.set(itemPk, stepId);
   }
   log(`检验项 ${itemId.size} 条（覆盖 ${new Set(ITEMS.map((i) => i.opNo)).size} 个工序）`);
 
@@ -1181,6 +1198,8 @@ async function main(): Promise<void> {
 
   const orderedCardSpecs = CARDS.map((spec, index) => ({ spec, seq: index + 1 }));
 
+  /** 检验记录只允许挂在「本卡 S03 工步」上；跨工序的 itemKey 记为跳过（避免脏引用） */
+  let skippedRecordCount = 0;
   for (const { spec, seq } of orderedCardSpecs) {
     const op = OPS.find((o) => o.operationNo === spec.opNo);
     const order = orderDefByKey.get(spec.order);
@@ -1396,13 +1415,18 @@ async function main(): Promise<void> {
       );
     }
 
-    // 检验记录（判定结果写页面使用的 qualified/unqualified/pending —— 与 web 端现有契约一致）
+    // 检验记录（结果用实体枚举 PASS/FAIL/PENDING）
+    const s03ProcessStepId = stepsByOp.get(op.operationNo)?.[2]?.id;
     for (const record of spec.records ?? []) {
       const itemPk = itemId.get(record.itemKey);
       if (!itemPk) continue;
       const stepInstancePk = stepInstanceByNo.get('S03');
       if (!stepInstancePk) continue;
-      // 检验结果统一使用实体枚举 PASS/FAIL/PENDING（web BFF 负责映射为 qualified/...）
+      // 检测项必须属于本卡 S03 工步（同一 ProcessStep），否则记录会指向别的工序
+      if (!s03ProcessStepId || itemStepById.get(itemPk) !== s03ProcessStepId) {
+        skippedRecordCount += 1;
+        continue;
+      }
       await create(
         R.inspectionRecord,
         {
@@ -1422,6 +1446,9 @@ async function main(): Promise<void> {
     }
   }
   log(`工卡 ${CARDS.length} 张（覆盖 8 种状态），工序实例/工步实例/零件/任务/时段/齐套/委外/报废已生成`);
+  if (skippedRecordCount > 0) {
+    log(`跳过 ${skippedRecordCount} 条跨工序检验记录（检测项不在本卡 S03 工步）`);
+  }
 
   /* ── 5.9 工卡 DAG 边 ── */
   section('工卡 DAG（工艺先后）');
@@ -1919,23 +1946,24 @@ async function main(): Promise<void> {
 
   /* ── 5.15 呼叫类型 / 呼叫流水 / AGV ── */
   section('异常呼叫与 AGV 物流');
-  const callTypes: Array<[string, string, string]> = [
-    ['tool_fault', '测量工具故障', '测量工具断连、读数异常或采集失败'],
-    ['equipment_fault', '修理设备故障', '修理设备、工装故障需维修支持'],
-    ['tech_help', '技术求助', '工艺疑问、判定标准争议、技术支援'],
-    ['personnel', '人员异常', '人员不足、受伤或需班组长协调'],
-    ['material', '物料异常', '缺件、错件、物料质量异常'],
+  const callTypes: Array<[string, string, string, 'red' | 'yellow']> = [
+    ['tool_fault', '测量工具故障', '测量工具断连、读数异常或采集失败', 'red'],
+    ['equipment_fault', '修理设备故障', '修理设备、工装故障需维修支持', 'red'],
+    ['tech_help', '技术求助', '工艺疑问、判定标准争议、技术支援', 'yellow'],
+    ['personnel', '人员异常', '人员不足、受伤或需班组长协调', 'yellow'],
+    ['material', '物料异常', '缺件、错件、物料质量异常', 'yellow'],
   ];
-  for (const [code, name, desc] of callTypes) {
+  // roleIds 留空表示所有角色都收：演示库通常只有管理员角色，写死 role-technician 之类
+  // 的编码会让通知程序把所有呼叫都过滤掉（roleIds 必须是 EADAF /api/v1/roles 的角色 id）。
+  for (const [code, name, desc, color] of callTypes) {
     await create(
       R.callType,
       {
         typeCode: code,
         typeName: name,
         enabled: true,
-        soundEnabled: true,
-        soundKey: `sound-${code}`,
-        roleIds: '["role-technician","role-team-lead"]',
+        lightColor: color,
+        roleIds: '[]',
       },
       `呼叫类型 ${code}`,
     );

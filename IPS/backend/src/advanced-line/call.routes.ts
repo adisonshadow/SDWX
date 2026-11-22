@@ -6,10 +6,14 @@ import { authenticate } from '../middleware/auth.js';
 import { config } from '../config/env.js';
 import { ok, fail, handleError } from '../lib/response.js';
 
-export const callConfigRouter = Router();
+/**
+ * 只放「刷新令牌」的公开路由。访问令牌过期后也要能调用，所以必须挂在
+ * 其它带 use(authenticate) 的 /api/ips 路由之前（见 app.ts）。
+ */
+export const sessionRouter = Router();
 
 /** 用刷新令牌换新的访问令牌。访问令牌过期后仍可调用。 */
-callConfigRouter.post('/session/refresh', async (req, res) => {
+sessionRouter.post('/session/refresh', async (req, res) => {
   try {
     const body = (req.body ?? {}) as { refreshToken?: unknown; refresh_token?: unknown };
     const refreshToken = textOf(body.refreshToken) || textOf(body.refresh_token);
@@ -28,6 +32,9 @@ callConfigRouter.post('/session/refresh', async (req, res) => {
     handleError(res, e);
   }
 });
+
+/** 呼叫类型 / 角色查询，需要登录。 */
+export const callConfigRouter = Router();
 
 callConfigRouter.use(authenticate);
 

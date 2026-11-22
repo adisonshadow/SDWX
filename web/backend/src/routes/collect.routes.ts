@@ -15,6 +15,7 @@ import { Router } from 'express';
 import { config } from '../config/env.js';
 import { eadafClient, EadafError } from '../eadaf/EADAFClient.js';
 import { inspectionItemRepo, saveInspectionResultData } from '../eadaf/repositories.js';
+import { DomainError } from '../errors.js';
 import { opHub } from '../ws/opHub.js';
 import { INGEST_ROUTE, WS_EVENTS } from '@fmms/shared';
 import type { InspectionImage, InspectionResultItem } from '@fmms/shared';
@@ -125,6 +126,11 @@ const handleMeasurementCallback = async (
     const message = e instanceof EadafError ? `EADAF ${e.httpStatus}: ${e.message}` : (e as Error).message;
     // eslint-disable-next-line no-console
     console.error(`[collect] ${ip} task=${payload.taskId} 转发失败: ${message}`);
+    if (e instanceof DomainError) {
+      // 数据不完整（检测项缺工步/工卡无步骤等）属于业务校验失败，不要把适配程序误导成"网络未送达"
+      res.status(e.status).json({ code: e.status, error_code: e.code, message: e.message, data: null });
+      return;
+    }
     // 502：让适配程序保留任务并提示"未送达"，而不是误报成功
     res.status(502).json({ code: 502, message: `转发 EADAF 失败：${message}`, data: null });
   }
@@ -177,7 +183,7 @@ async function writeMatchedResults(payload: MeasurementCallback): Promise<{ matc
       photo_object_ids: images.length > 0 ? [images[0].object_id] : undefined,
       image_urls: images.length > 0 ? images : undefined,
       // 布尔项（如内窥镜 qualified）直接给出判定；数字/图片仍由工位端判定
-      result: isBoolean ? ((row.value as boolean) ? 'qualified' : 'unqualified') : 'pending',
+      result: isBoolean ? ((row.value as boolean) ? 'PASS' : 'FAIL') : 'PENDING',
       collected_by: 'auto',
       collected_at: payload.completedAt,
     });
@@ -185,9 +191,9 @@ async function writeMatchedResults(payload: MeasurementCallback): Promise<{ matc
   if (items.length > 0) {
     const summary = {
       total: items.length,
-      qualified: items.filter((it) => it.result === 'qualified').length,
-      unqualified: items.filter((it) => it.result === 'unqualified').length,
-      pending: items.filter((it) => it.result === 'pending').length,
+      PASS: items.filter((it) => it.result === 'PASS').length,
+      FAIL: items.filter((it) => it.result === 'FAIL').length,
+      PENDING: items.filter((it) => it.result === 'PENDING').length,
     };
     await saveInspectionResultData(workCardId, { items, summary });
   }

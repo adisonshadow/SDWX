@@ -12,7 +12,7 @@
 import { randomUUID } from 'node:crypto';
 import { config } from '../config/env.js';
 import * as repo from '../eadaf/repositories.js';
-import type { InspectionItem, WorkCard } from '@fmms/shared';
+import type { InspectionItem, WorkCard, WorkCardPart } from '@fmms/shared';
 
 export interface MeasurementTaskInput {
   workCardId: string;
@@ -304,9 +304,22 @@ function buildRequirement(item: InspectionItem): Record<string, unknown> | null 
   return Object.keys(requirement).length > 0 ? requirement : null;
 }
 
-async function findInspectionItem(cardId: string, itemCode: string): Promise<InspectionItem | null> {
+async function listCardItems(cardId: string): Promise<InspectionItem[]> {
   const items = await repo.inspectionItemRepo.listByWorkCard(cardId);
-  return items.items.find((item) => normalizeCode(item.item_code) === itemCode) ?? null;
+  return items.items;
+}
+
+/**
+ * 测量面板「零件」的显示文本：零件名称 - 零件型号，例如 `机轮组件 - WH-3200`。
+ * 不带 OPWeb 分节标题里的 `#n、` 序号，也不显示零件编码。
+ */
+function buildPartLabel(item: InspectionItem, parts: WorkCardPart[]): string | undefined {
+  const partCode = normalizeCode(item.part_code);
+  if (!partCode) return undefined;
+  const part = parts.find((row) => normalizeCode(row.part_code) === partCode);
+  const name = normalizeCode(part?.part_name) || partCode;
+  const model = normalizeCode(part?.model);
+  return `${name}${model ? ` - ${model}` : ''}`;
 }
 
 /** 创建一笔测量任务并提交给 measurement-exe（适配程序异步回调结果） */
@@ -321,7 +334,14 @@ export async function dispatchMeasurementTask(
 
   const card: WorkCard | null = await repo.workCardRepo.get(workCardId);
   if (!card) throw new MeasurementAdapterError('工卡不存在', 404, 'WORK_CARD_NOT_FOUND');
-  const item = await findInspectionItem(workCardId, itemCode);
+  const [cardItems, partRows] = await Promise.all([
+    listCardItems(workCardId),
+    repo.workCardPartRepo
+      .listByCard(workCardId)
+      .then((result) => result.items)
+      .catch(() => [] as WorkCardPart[]),
+  ]);
+  const item = cardItems.find((row) => normalizeCode(row.item_code) === itemCode);
   if (!item) {
     throw new MeasurementAdapterError(
       `工卡 ${card.card_code} 下没有检测项 ${itemCode}`,
@@ -339,16 +359,16 @@ export async function dispatchMeasurementTask(
   const callbackUrl = measurementCallbackUrl(reqOrigin);
   const taskId = randomUUID();
   const requirement = buildRequirement(item);
+  const partLabel = buildPartLabel(item, partRows);
   const context: Record<string, unknown> = {
     // 回调写检测记录必须靠 workCardId 找到工卡（measurement-exe 原样回传 context）
     workCardId: workCardId,
     bizObject: item.item_name ?? itemCode,
     bizRef: itemCode,
-    ...(item.part_code ? { part: item.part_code } : {}),
+    ...(partLabel ? { part: partLabel } : {}),
     ...(card.card_code ? { workCard: card.card_code } : {}),
     ...(endpoint.stationName ? { location: endpoint.stationName } : {}),
     ...(endpoint.stationCode ? { stationCode: endpoint.stationCode } : {}),
-    ...(endpoint.stationCode ? { workstationCode: endpoint.stationCode } : {}),
   };
   const payload = {
     taskId,

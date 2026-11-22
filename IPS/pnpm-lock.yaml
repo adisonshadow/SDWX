@@ -10,9 +10,9 @@ importers:
 
   backend:
     dependencies:
-      '@ips/shared':
-        specifier: workspace:*
-        version: link:../packages/shared
+      '@fmms/shared':
+        specifier: link:../../packages/shared
+        version: link:../../packages/shared
       cors:
         specifier: ^2.8.5
         version: 2.8.6
@@ -68,9 +68,9 @@ importers:
       '@ant-design/pro-components':
         specifier: ^2.8.10
         version: 2.8.10(antd@6.5.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(rc-field-form@2.7.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
-      '@ips/shared':
-        specifier: workspace:*
-        version: link:../packages/shared
+      '@fmms/shared':
+        specifier: link:../../packages/shared
+        version: link:../../packages/shared
       antd:
         specifier: ^6.4.4
         version: 6.5.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -120,12 +120,6 @@ importers:
       vite:
         specifier: ^8.0.12
         version: 8.1.5(@types/node@22.20.1)(esbuild@0.28.1)(sass@1.101.6)(tsx@4.23.1)
-
-  packages/shared:
-    devDependencies:
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
 
 packages:
 

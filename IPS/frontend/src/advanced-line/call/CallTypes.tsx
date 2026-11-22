@@ -1,5 +1,7 @@
 /**
  * 呼叫类型配置
+ *
+ * 安灯不再用声音：每个呼叫类型选红灯 / 黄灯，measurement-exe 轮询安灯状态时按这个颜色点灯。
  */
 import { PlusOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
@@ -9,13 +11,14 @@ import { crudCreate, crudDelete, crudList, crudUpdate } from '@/services/crud';
 import { request } from '@/utils/request';
 import { message } from '@/utils/antdAppApis';
 
+type LightColor = 'red' | 'yellow';
+
 interface CallTypeRow {
   id: string;
   typeCode: string;
   typeName: string;
   enabled?: boolean;
-  soundEnabled?: boolean;
-  soundKey?: string;
+  lightColor?: LightColor | null;
   roleIds?: string;
 }
 
@@ -25,10 +28,9 @@ interface RoleOption {
   code?: string;
 }
 
-const SOUNDS = [
-  { value: 'beep', label: '提示音' },
-  { value: 'alarm', label: '警报' },
-  { value: 'chime', label: '铃声' },
+const LIGHT_OPTIONS = [
+  { value: 'red', label: '红灯（需立即处理）' },
+  { value: 'yellow', label: '黄灯（需关注）' },
 ];
 
 function parseRoles(raw?: string): string[] {
@@ -39,6 +41,12 @@ function parseRoles(raw?: string): string[] {
   } catch {
     return [];
   }
+}
+
+function lightTag(value?: LightColor | null) {
+  if (value === 'red') return <Tag color="red">红灯</Tag>;
+  if (value === 'yellow') return <Tag color="gold">黄灯</Tag>;
+  return <Tag>未配置</Tag>;
 }
 
 export default function CallTypesPage() {
@@ -63,14 +71,30 @@ export default function CallTypesPage() {
 
   const roleName = (id: string) => roles.find((role) => role.id === id)?.name ?? id;
 
+  const openCreate = () => {
+    setEditing(null);
+    form.resetFields();
+    form.setFieldsValue({ enabled: true, lightColor: 'yellow', roleIds: [] });
+    setOpen(true);
+  };
+
+  const openEdit = (row: CallTypeRow) => {
+    setEditing(row);
+    form.setFieldsValue({
+      ...row,
+      lightColor: row.lightColor ?? 'yellow',
+      roleIds: parseRoles(row.roleIds),
+    });
+    setOpen(true);
+  };
+
   const submit = async () => {
     const values = await form.validateFields();
     const body = {
       typeCode: values.typeCode,
       typeName: values.typeName,
       enabled: values.enabled !== false,
-      soundEnabled: values.soundEnabled === true,
-      soundKey: values.soundKey || 'beep',
+      lightColor: values.lightColor === 'red' ? 'red' : 'yellow',
       roleIds: JSON.stringify(values.roleIds ?? []),
     };
     try {
@@ -84,7 +108,13 @@ export default function CallTypesPage() {
   };
 
   return (
-    <PageContainer extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(null); form.resetFields(); form.setFieldsValue({ enabled: true, soundEnabled: false, soundKey: 'beep', roleIds: [] }); setOpen(true); }}>新建</Button>}>
+    <PageContainer
+      extra={
+        <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+          新建
+        </Button>
+      }
+    >
       <Table
         rowKey="id"
         dataSource={items}
@@ -93,8 +123,11 @@ export default function CallTypesPage() {
           { title: '编码', dataIndex: 'typeCode' },
           { title: '名称', dataIndex: 'typeName' },
           { title: '启用', dataIndex: 'enabled', render: (v: boolean) => (v === false ? '否' : '是') },
-          { title: '发声', dataIndex: 'soundEnabled', render: (v: boolean) => (v ? '是' : '否') },
-          { title: '声音', dataIndex: 'soundKey', render: (v: string) => SOUNDS.find((s) => s.value === v)?.label ?? v },
+          {
+            title: '安灯颜色',
+            dataIndex: 'lightColor',
+            render: (v: LightColor | null) => lightTag(v),
+          },
           {
             title: '角色',
             dataIndex: 'roleIds',
@@ -104,20 +137,49 @@ export default function CallTypesPage() {
             title: '操作',
             render: (_, row) => (
               <>
-                <Button type="link" onClick={() => { setEditing(row); form.setFieldsValue({ ...row, roleIds: parseRoles(row.roleIds) }); setOpen(true); }}>编辑</Button>
-                <Button type="link" danger onClick={() => crudDelete('service', 'CallType', row.id).then(load).catch((e: Error) => message.error(e.message))}>删除</Button>
+                <Button type="link" onClick={() => openEdit(row)}>
+                  编辑
+                </Button>
+                <Button
+                  type="link"
+                  danger
+                  onClick={() =>
+                    crudDelete('service', 'CallType', row.id)
+                      .then(load)
+                      .catch((e: Error) => message.error(e.message))
+                  }
+                >
+                  删除
+                </Button>
               </>
             ),
           },
         ]}
       />
-      <Modal title={editing ? '编辑呼叫类型' : '新建呼叫类型'} open={open} onCancel={() => setOpen(false)} onOk={submit} destroyOnHidden>
+      <Modal
+        title={editing ? '编辑呼叫类型' : '新建呼叫类型'}
+        open={open}
+        onCancel={() => setOpen(false)}
+        onOk={submit}
+        destroyOnHidden
+      >
         <Form form={form} layout="vertical">
-          <Form.Item name="typeCode" label="编码" rules={[{ required: true }]}><Input disabled={!!editing} /></Form.Item>
-          <Form.Item name="typeName" label="名称" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="enabled" label="启用" valuePropName="checked"><Switch /></Form.Item>
-          <Form.Item name="soundEnabled" label="发声" valuePropName="checked"><Switch /></Form.Item>
-          <Form.Item name="soundKey" label="声音"><Select options={SOUNDS} /></Form.Item>
+          <Form.Item name="typeCode" label="编码" rules={[{ required: true }]}>
+            <Input disabled={!!editing} />
+          </Form.Item>
+          <Form.Item name="typeName" label="名称" rules={[{ required: true }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item name="enabled" label="启用" valuePropName="checked">
+            <Switch />
+          </Form.Item>
+          <Form.Item
+            name="lightColor"
+            label="安灯颜色"
+            rules={[{ required: true, message: '请选择红灯或黄灯' }]}
+          >
+            <Select options={LIGHT_OPTIONS} placeholder="请选择红灯或黄灯" />
+          </Form.Item>
           <Form.Item name="roleIds" label="对应角色">
             <Select mode="multiple" options={roles.map((role) => ({ value: role.id, label: role.name }))} />
           </Form.Item>

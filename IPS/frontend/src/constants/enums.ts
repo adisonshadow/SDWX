@@ -1,6 +1,6 @@
 /**
  * 业务枚举 → Select options / ProTable valueEnum
- * 从 @ips/shared 枚举（运行时常量）生成前端可用的 label/options。
+ * 从 @fmms/shared/ips 枚举（运行时常量）生成前端可用的 label/options。
  */
 import type { ProSchemaValueEnumType } from '@ant-design/pro-components';
 import {
@@ -21,7 +21,7 @@ import {
   MaterialNodeTypeEnum,
   DagEdgeTypeEnum,
   type AdbEnumDef,
-} from '@ips/shared';
+} from '@fmms/shared/ips';
 
 export interface LabelValueOption {
   label: string;

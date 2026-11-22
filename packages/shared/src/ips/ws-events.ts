@@ -1,5 +1,5 @@
 /**
- * @ips/shared — WebSocket 事件类型
+ * @fmms/shared/ips — WebSocket 事件类型
  *
  * 由 backend opHub 广播，frontend 订阅 /ws/ips 接收。
  * 命名约定：{域}.{动作}（点分小写）。

@@ -6,8 +6,8 @@
  * - 处置页：列出已判定项，三类分类 + 底部流转条码（可返回检测页）
  */
 import { useEffect, useState, useMemo, useCallback } from 'react';
-import { Spin, Empty, Button, InputNumber, Space, App, Radio, Tooltip } from 'antd';
-import { CheckCircleOutlined, PartitionOutlined, ThunderboltOutlined, WarningOutlined } from '@ant-design/icons';
+import { Spin, Empty, Button, InputNumber, Space, App, Radio, Tooltip, Typography } from 'antd';
+import { ApiOutlined, CheckCircleOutlined, CopyOutlined, PartitionOutlined, WarningOutlined } from '@ant-design/icons';
 import { useOPHeader } from '../../../layout/OPHeaderContext';
 import {
   fetchInspectionItems,
@@ -19,6 +19,7 @@ import {
 } from '../../../api/opApi';
 import PhotoPreview from '../../../components/PhotoPreview';
 import { useLocalConfig } from '../../../hooks/useLocalConfig';
+import { useOpContext } from '../../../layout/OPContext';
 import { useOpWs } from '../../../hooks/useOpWs';
 import { useOpCardHeaderActions } from '../../../hooks/useOpCardHeaderActions';
 import InspectionDisposal from './InspectionDisposal';
@@ -33,6 +34,8 @@ import type {
 import type { OPHeaderButton } from '../../../components/OPHeader';
 
 type ViewMode = 'inspect' | 'disposal';
+
+const { Text } = Typography;
 
 /** 图片类采集项：不显示数字测量值，展示回调照片 + 描述 */
 const IMAGE_ITEM_CODES = new Set(['photo', 'snapshot']);
@@ -60,13 +63,35 @@ const TOOL_DEVICE_LABELS: Record<string, string> = {
   'ME-ENDO-01': '内窥镜',
   'ME-CMM-01': '手持式三坐标',
   'ME-MIC-01': '数显千分尺',
+  'MT-MIC-01': '数显千分尺',
   'ME-DEFL-01': '挠度工装测量仪',
   'ME-BAR-01': '条码扫描枪',
 };
 
+interface InspectGroup {
+  key: string;
+  toolCode: string;
+  partCode?: string;
+  items: InspectionItem[];
+}
+
+/** 分节标题左侧的零件信息 */
+interface PartBadge {
+  name: string;
+  model: string;
+  code: string;
+}
+
+/** 零部件实例编码只露前 3 位 + … + 末尾 2 位 */
+function shortenCode(code: string): string {
+  if (code.length <= 5) return code;
+  return `${code.slice(0, 3)}…${code.slice(-2)}`;
+}
+
 export default function InspectionBoard({ cardId }: { cardId: string }) {
   const { message } = App.useApp();
   const { config } = useLocalConfig();
+  const { selectedStepId } = useOpContext();
   const [view, setView] = useState<ViewMode>('inspect');
   const [items, setItems] = useState<InspectionItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -79,6 +104,8 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [dispatchingCode, setDispatchingCode] = useState<string | null>(null);
   const [sentTasks, setSentTasks] = useState<Record<string, string>>({});
+  /** part_code → 分节标题用的零件序号 / 名称 / 实例编码 */
+  const [partBadges, setPartBadges] = useState<Record<string, PartBadge>>({});
 
   // 订阅按工位（不是工卡）：BFF 的采集帧广播按 station_code 过滤
   useOpWs(config?.selected_station_code, (msg) => {
@@ -103,7 +130,7 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
           handleValueChange(row.item_code, row.value);
           filled += 1;
         } else if (row.item_code === 'qualified' && typeof row.value === 'boolean') {
-          setResults((prev) => ({ ...prev, [row.item_code!]: row.value ? 'qualified' : 'unqualified' }));
+          setResults((prev) => ({ ...prev, [row.item_code!]: row.value ? 'PASS' : 'FAIL' }));
           filled += 1;
         } else if (typeof row.value === 'string') {
           setTextValues((prev) => ({ ...prev, [row.item_code!]: row.value as string }));
@@ -172,6 +199,17 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
           if (tool.tool_code) toolMap[tool.tool_code] = tool;
         }
         setTools(toolMap);
+        // 分节标题的零件信息：零件名 + 型号 + 实例编码
+        const badges: Record<string, PartBadge> = {};
+        for (const part of detail.parts ?? []) {
+          if (!part.part_code || badges[part.part_code]) continue;
+          badges[part.part_code] = {
+            name: part.part_name || part.part_code,
+            model: part.model || '',
+            code: part.barcode || part.part_code,
+          };
+        }
+        setPartBadges(badges);
         if (detail.work_card.inspection_result?.items) {
           const restoredVals: Record<string, number | undefined> = {};
           const restoredTexts: Record<string, string | undefined> = {};
@@ -209,8 +247,30 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
     const nominal = item.nominal_value ?? 0;
     const lower = item.lower_tolerance ?? 0;
     const upper = item.upper_tolerance ?? 0;
-    if (val >= nominal + lower && val <= nominal + upper) return 'qualified';
-    return 'unqualified';
+    if (val >= nominal + lower && val <= nominal + upper) return 'PASS';
+    return 'FAIL';
+  };
+
+  /** 复制零部件实例编码；http 非安全上下文没有 clipboard 时退回 execCommand */
+  const copyPartCode = async (code: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code);
+      } else {
+        const area = document.createElement('textarea');
+        area.value = code;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        document.body.removeChild(area);
+      }
+      message.success('零部件实例编码已复制');
+    } catch {
+      message.error('复制失败，请手动选择复制');
+    }
   };
 
   const handleValueChange = (itemCode: string, val: number | undefined) => {
@@ -231,9 +291,10 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
       .filter((item) => results[item.item_code] || values[item.item_code] != null)
       .map((item) => ({
         item_code: item.item_code,
+        inspection_item_id: item.id,
         measured_value: values[item.item_code],
         text_value: textValues[item.item_code],
-        result: results[item.item_code] ?? 'pending',
+        result: results[item.item_code] ?? 'PENDING',
         photo_object_ids: imageUrls[item.item_code]?.length
           ? [imageUrls[item.item_code]![0].object_id]
           : undefined,
@@ -245,9 +306,9 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
     }
     const summary = {
       total: resultItems.length,
-      qualified: resultItems.filter((r) => r.result === 'qualified').length,
-      unqualified: resultItems.filter((r) => r.result === 'unqualified').length,
-      pending: resultItems.filter((r) => r.result === 'pending').length,
+      PASS: resultItems.filter((r) => r.result === 'PASS').length,
+      FAIL: resultItems.filter((r) => r.result === 'FAIL').length,
+      PENDING: resultItems.filter((r) => r.result === 'PENDING').length,
     };
     const data: InspectionResultData = { items: resultItems, summary };
     await saveInspectionResult(cardId, data);
@@ -260,7 +321,7 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
     try {
       const summary = await saveResults();
       message.success(
-        `检测结果已保存（${summary.qualified}合格 / ${summary.unqualified}不合格 / ${summary.pending}待检）`,
+        `检测结果已保存（${summary.PASS}合格 / ${summary.FAIL}不合格 / ${summary.PENDING}待检）`,
       );
     } catch (e) {
       message.error(`保存失败: ${(e as Error).message}`);
@@ -276,7 +337,7 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
       const summary = await saveResults();
       await submitWorkCard(cardId);
       message.success(
-        `已提交并完成工卡（${summary.qualified}合格 / ${summary.unqualified}不合格）`,
+        `已提交并完成工卡（${summary.PASS}合格 / ${summary.FAIL}不合格）`,
       );
       load();
     } catch (e) {
@@ -288,7 +349,7 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
   }, [cardId, message, saveResults]);
 
   const hasJudged = useMemo(
-    () => Object.values(results).some((r) => r === 'qualified' || r === 'unqualified'),
+    () => Object.values(results).some((r) => r === 'PASS' || r === 'FAIL'),
     [results],
   );
 
@@ -312,15 +373,42 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
     prependButtons,
   });
 
-  const groups = useMemo(() => {
-    const map = new Map<string, InspectionItem[]>();
-    for (const item of items) {
-      const key = item.measure_tool_code ?? '手动检测';
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(item);
+  /** 当前工步：主屏选中的工步优先；副屏单独打开时回退到上次记录/第一个有检测项的工步 */
+  const storedStepId = useMemo(() => {
+    try {
+      return localStorage.getItem(`op:selectedStep:${cardId}`) ?? undefined;
+    } catch {
+      return undefined;
     }
-    return Array.from(map.entries());
-  }, [items]);
+  }, [cardId]);
+  const fallbackStepId = useMemo(
+    () => items.find((item) => item.process_step_id)?.process_step_id,
+    [items],
+  );
+  const activeStepId = selectedStepId ?? storedStepId ?? fallbackStepId;
+  const visibleItems = useMemo(
+    () =>
+      activeStepId
+        ? items.filter((item) => item.process_step_id === activeStepId)
+        : items,
+    [items, activeStepId],
+  );
+
+  const groups = useMemo<InspectGroup[]>(() => {
+    const map = new Map<string, InspectGroup>();
+    for (const item of visibleItems) {
+      const toolCode = item.measure_tool_code ?? '手动检测';
+      const partCode = item.part_code ?? '';
+      const key = `${partCode}::${toolCode}`;
+      let group = map.get(key);
+      if (!group) {
+        group = { key, toolCode, partCode: partCode || undefined, items: [] };
+        map.set(key, group);
+      }
+      group.items.push(item);
+    }
+    return Array.from(map.values());
+  }, [visibleItems]);
 
   useOPHeader({
     isPutTitleLeft: true,
@@ -370,36 +458,70 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
   return (
     <div style={{ paddingBottom: 100 }}>
       <div className="op-body">
-        {groups.map(([toolCode, groupItems], gi) => {
-          // 内窥镜按零部件展示：组标题带上被检零部件名（取自检测项 part_code）
-          const partLabel =
-            toolCode === 'ME-ENDO-01'
-              ? groupItems.find((it) => it.part_code && it.part_code !== 'MAT-MEAS-DEMO')?.part_code
-              : undefined;
+        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
+          <Text strong>检测内容（{visibleItems.length} 项）</Text>
+        </div>
+        {visibleItems.length === 0 ? (
+          <Empty description={activeStepId ? '该工步下没有检测项' : '该工卡暂无检测项'} />
+        ) : null}
+        {groups.map((group, sectionIndex) => {
+          const deviceName = TOOL_DEVICE_LABELS[group.toolCode] ?? group.toolCode;
+          const badge = group.partCode ? partBadges[group.partCode] : undefined;
+          const partLabel = badge
+            ? `#${sectionIndex + 1}、${badge.name}`
+            : `#${sectionIndex + 1}、${group.partCode ?? '通用检测项'}`;
+          // 型号和实例编码同一样式（浅色小字），跟在名称后面
+          const titleSuffix = badge && (badge.model || badge.code) ? (
+            <span key="title-suffix" className="op-inspect-code">
+              {badge.model ? ` - ${badge.model}` : ''}
+              {badge.code ? (
+                <>
+                  {` - (${shortenCode(badge.code)}`}
+                  <Tooltip title="复制零部件实例编码">
+                    <Button
+                      type="text"
+                      size="small"
+                      className="op-inspect-copy"
+                      icon={<CopyOutlined />}
+                      onClick={() => void copyPartCode(badge.code)}
+                    />
+                  </Tooltip>
+                  )
+                </>
+              ) : null}
+            </span>
+          ) : null;
+          const fullLabel = badge
+            ? `${partLabel}${badge.model ? ` - ${badge.model}` : ''}${badge.code ? ` - (${badge.code})` : ''}`
+            : partLabel;
           return (
-          <div key={toolCode} className="op-inspect-section">
+          <div key={group.key} className="op-inspect-section">
             <div className="op-inspect-title">
-              测量设备{gi + 1} — {TOOL_DEVICE_LABELS[toolCode] ?? toolCode}
-              {partLabel && ` ${partLabel}`}
-              {!partLabel && (
-                <span style={{ marginLeft: 8, color: 'var(--op-text-secondary)', fontWeight: 400, fontSize: 'var(--op-font-sm)' }}>
-                  {toolCode}
-                </span>
-              )}
+              <Text
+                className="op-inspect-title-left"
+                ellipsis={{
+                  // antd 把 suffix 的类型写成 string，运行时按 ReactNode 渲染（Base/index.js 的 renderEllipsis）
+                  suffix: titleSuffix as unknown as string,
+                  tooltip: fullLabel,
+                }}
+              >
+                {partLabel}
+              </Text>
+              <span className="op-inspect-device">{deviceName}</span>
             </div>
             <table className="measure-table" style={{ width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', fontSize: 'var(--op-font-base)' }}>
               <thead>
                 <tr>
-                  <th style={{ width: '20%', textAlign: 'left', padding: '14px 12px', color: 'var(--op-text-secondary)', borderBottom: '1px solid var(--op-border-subtle)' }}>检测项</th>
-                  <th style={{ width: '11%', textAlign: 'left', padding: '14px 12px', color: 'var(--op-text-secondary)', borderBottom: '1px solid var(--op-border-subtle)' }}>工艺值</th>
-                  <th style={{ width: '13%', textAlign: 'left', padding: '14px 12px', color: 'var(--op-text-secondary)', borderBottom: '1px solid var(--op-border-subtle)' }}>公差</th>
-                  <th style={{ width: '30%', textAlign: 'left', padding: '14px 12px', color: 'var(--op-text-secondary)', borderBottom: '1px solid var(--op-border-subtle)' }}>测量值 / 测量结果</th>
-                  <th style={{ width: '20%', textAlign: 'left', padding: '14px 12px', color: 'var(--op-text-secondary)', borderBottom: '1px solid var(--op-border-subtle)' }}>是否合格</th>
-                  <th style={{ width: '6%', textAlign: 'center', padding: '14px 8px', color: 'var(--op-text-secondary)', borderBottom: '1px solid var(--op-border-subtle)' }}>去测量</th>
+                  <th style={{ width: '18%', textAlign: 'left', padding: '14px 12px', color: 'var(--op-text-secondary)', borderBottom: '1px solid var(--op-border-subtle)' }}>检测项</th>
+                  <th style={{ width: '10%', textAlign: 'left', padding: '14px 12px', color: 'var(--op-text-secondary)', borderBottom: '1px solid var(--op-border-subtle)' }}>工艺值</th>
+                  <th style={{ width: '11%', textAlign: 'left', padding: '14px 12px', color: 'var(--op-text-secondary)', borderBottom: '1px solid var(--op-border-subtle)' }}>公差</th>
+                  <th style={{ width: '34%', textAlign: 'left', padding: '14px 12px', color: 'var(--op-text-secondary)', borderBottom: '1px solid var(--op-border-subtle)' }}>测量值 / 测量结果</th>
+                  <th style={{ width: '19%', textAlign: 'left', padding: '14px 12px', color: 'var(--op-text-secondary)', borderBottom: '1px solid var(--op-border-subtle)' }}>是否合格</th>
+                  <th style={{ width: '8%', textAlign: 'center', padding: '14px 8px', color: 'var(--op-text-secondary)', borderBottom: '1px solid var(--op-border-subtle)' }}>去测量</th>
                 </tr>
               </thead>
               <tbody>
-                {groupItems.map((item) => {
+                {group.items.map((item) => {
                   const val = values[item.item_code];
                   const result = results[item.item_code];
                   const isAuto = item.inspection_method !== 'manual';
@@ -452,14 +574,14 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
                             size="large"
                             style={{ width: '100%' }}
                             value={val}
-                            addonAfter={item.unit || undefined}
+                            suffix={item.unit || undefined}
                             placeholder="采集/输入"
                             onChange={(v) => handleValueChange(item.item_code, v ?? undefined)}
                           />
                         )}
                         {isBool && (
                           <span style={{ color: 'var(--op-text-secondary)' }}>
-                            {result === 'qualified' ? '设备判定：合格' : result === 'unqualified' ? '设备判定：不合格' : '等待设备判定…'}
+                            {result === 'PASS' ? '设备判定：合格' : result === 'FAIL' ? '设备判定：不合格' : '等待设备判定…'}
                           </span>
                         )}
                         {isText && (
@@ -475,16 +597,16 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
                         <Space wrap>
                           <Radio.Group
                             className={`op-judge-radio${
-                              result === 'unqualified' ? ' is-unqualified' : result === 'qualified' ? ' is-qualified' : ''
+                              result === 'FAIL' ? ' is-fail' : result === 'PASS' ? ' is-pass' : ''
                             }`}
                             optionType="button"
                             buttonStyle="solid"
                             size="large"
-                            value={result === 'qualified' || result === 'unqualified' ? result : undefined}
+                            value={result === 'PASS' || result === 'FAIL' ? result : undefined}
                             onChange={(e) => handleManualJudge(item.item_code, e.target.value as ResultType)}
                             options={[
-                              { label: '合格', value: 'qualified' },
-                              { label: '不合格', value: 'unqualified' },
+                              { label: '合格', value: 'PASS' },
+                              { label: '不合格', value: 'FAIL' },
                             ]}
                           />
                         </Space>
@@ -497,7 +619,7 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
                               shape="circle"
                               size="large"
                               loading={dispatchingCode === item.item_code}
-                              icon={sentTasks[item.item_code] ? <CheckCircleOutlined /> : <ThunderboltOutlined />}
+                              icon={sentTasks[item.item_code] ? <CheckCircleOutlined /> : <ApiOutlined />}
                               onClick={() => void dispatchMeasurement(item)}
                               title={sentTasks[item.item_code] ? '已下发，可再次下发' : '下发测量任务'}
                               style={{ color: sentTasks[item.item_code] ? 'var(--op-status-completed)' : 'var(--op-accent, #4a7fb5)' }}

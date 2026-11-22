@@ -2,7 +2,6 @@
  * 工位 BFF 仍对页面使用原来的字段名。
  * 这里把它们换成 IPS 实体的 camelCase，并把工卡、委外状态换成 IPS 枚举。
  */
-import { randomUUID } from 'node:crypto';
 import type {
   WorkCard,
   Workstation,
@@ -28,10 +27,6 @@ import type {
 } from '@fmms/shared';
 
 export type Row = Record<string, unknown>;
-
-/** 种子和工位自建工卡没有排产订单时使用的占位。工序实例每次新建，避免唯一约束冲突。 */
-export const PLACEHOLDER_WORKSHOP_ORDER = '00000000-0000-4000-8000-0000000000aa';
-export const PLACEHOLDER_STEP = '00000000-0000-4000-8000-0000000000bb';
 
 const TO_CARD_STATUS: Record<string, string> = {
   pending: 'PENDING_ACCEPT',
@@ -61,14 +56,6 @@ const TO_OUTSOURCE: Record<string, string> = {
   completed: 'ACCEPTED',
   cancelled: 'CANCELLED',
   in_progress: 'IN_PROGRESS',
-};
-
-const FROM_OUTSOURCE: Record<string, string> = {
-  ISSUED: 'created',
-  IN_PROGRESS: 'created',
-  RETURNED: 'received',
-  ACCEPTED: 'completed',
-  CANCELLED: 'cancelled',
 };
 
 export function compact(row: Row): Row {
@@ -157,6 +144,7 @@ export function mapWorkCard(row: Row): WorkCard {
     card_name: text(row.name) ?? '',
     station_type: text(row.stationType) ?? '',
     wbs_node_id: text(row.wbsNodeId),
+    operation_instance_id: text(row.operationInstanceId),
     status: fromCardStatus(row.status),
     accept_operator_name: text(row.acceptOperatorName),
     accept_time: text(row.acceptedAt),
@@ -190,9 +178,12 @@ export function toWorkCard(body: Partial<WorkCard> & { workshop_order_id?: strin
     remark: body.remark,
   };
   if (creating) {
-    row.workshopOrderId = body.workshop_order_id || PLACEHOLDER_WORKSHOP_ORDER;
+    // C12：不再用占位 UUID；创建工卡必须给真实令号与工序实例
+    if (!body.workshop_order_id) throw new Error('创建工卡缺少 workshop_order_id（真实车间令号）');
+    if (!body.operation_instance_id) throw new Error('创建工卡缺少 operation_instance_id（真实工序实例）');
+    row.workshopOrderId = body.workshop_order_id;
+    row.operationInstanceId = body.operation_instance_id;
     if (body.bop_instance_id) row.bopInstanceId = body.bop_instance_id;
-    row.operationInstanceId = randomUUID();
     row.isRoutine = false;
     row.kitRequired = false;
     row.priority = 'ROUTINE';
@@ -247,6 +238,7 @@ export function mapStepInstance(row: Row, _workCardId?: string, wbsNodeId?: stri
     step_code: stepNo ?? '',
     step_name: text(row.name) ?? stepNo ?? '',
     wbs_node_id: wbsNodeId,
+    process_step_id: text(row.processStepId),
     operation_content: text(row.name),
     quality_standard: text(row.inspectionResult) === 'PENDING' ? undefined : text(row.inspectionResult),
     sort_order: Number(stepNo?.replace(/\D/g, '')) || 0,
@@ -306,6 +298,7 @@ export function mapWbs(row: Row): WbsNode {
     wbs_name: text(row.name) ?? '',
     parent_id: text(row.parentId),
     node_level: num(row.level) ?? 0,
+    workshop_order_id: text(row.workshopOrderId),
     sort_order: num(row.sortOrder),
     process_code: text(row.processCode),
     process_name: text(row.processName),
@@ -335,8 +328,10 @@ export function toWbs(body: Partial<WbsNode>, creating: boolean): Row {
     remark: body.remark,
   };
   if (creating) {
+    // C12：WBS 创建必须挂真实令号
+    if (!body.workshop_order_id) throw new Error('创建 WBS 节点缺少 workshop_order_id（真实车间令号）');
+    row.workshopOrderId = body.workshop_order_id;
     row.nodeType = 'TASK';
-    row.workshopOrderId = PLACEHOLDER_WORKSHOP_ORDER;
     row.isRoutine = false;
     row.isMaterialBundle = false;
     if (row.level == null) row.level = 1;
@@ -351,6 +346,7 @@ export function mapPart(row: Row): WorkCardPart {
     work_card_id: text(row.workCardId) ?? '',
     part_code: text(row.partCode) ?? '',
     part_name: text(row.partName) ?? '',
+    model: text(row.model),
     barcode: text(row.barcode),
     quantity: num(row.quantity) ?? 1,
     status: (text(row.status) ?? 'pending') as WorkCardPart['status'],
@@ -358,6 +354,8 @@ export function mapPart(row: Row): WorkCardPart {
     suggested_disposal: text(row.suggestedDisposal),
     category: text(row.category),
     scan_barcode: text(row.scanBarcode),
+    logistics_status: text(row.logisticsStatus),
+    stock_item_id: text(row.stockItemId),
     remark: text(row.remark),
     created_at: text(row.created_at) ?? text(row.createdAt),
     updated_at: text(row.updated_at) ?? text(row.updatedAt),
@@ -369,6 +367,7 @@ export function toPart(body: Partial<WorkCardPart>): Row {
     workCardId: body.work_card_id,
     partCode: body.part_code,
     partName: body.part_name,
+    model: body.model,
     barcode: body.barcode,
     quantity: body.quantity,
     status: body.status,
@@ -376,6 +375,8 @@ export function toPart(body: Partial<WorkCardPart>): Row {
     suggestedDisposal: body.suggested_disposal,
     category: body.category,
     scanBarcode: body.scan_barcode,
+    logisticsStatus: body.logistics_status,
+    stockItemId: body.stock_item_id,
     remark: body.remark,
   });
 }
@@ -386,6 +387,7 @@ export function mapInspectionItem(row: Row): InspectionItem {
     item_code: text(row.itemCode) ?? text(row.bizNo) ?? '',
     item_name: text(row.name) ?? '',
     wbs_node_id: text(row.wbsNodeId),
+    process_step_id: text(row.processStepId),
     part_code: text(row.partCode),
     measure_tool_code: text(row.measureToolCode),
     nominal_value: num(row.nominalValue),
@@ -409,6 +411,7 @@ export function toInspectionItem(body: Partial<InspectionItem>, creating: boolea
     bizNo: body.item_code,
     name: body.item_name,
     wbsNodeId: body.wbs_node_id,
+    processStepId: body.process_step_id,
     partCode: body.part_code,
     measureToolCode: body.measure_tool_code,
     nominalValue: body.nominal_value,
@@ -423,31 +426,20 @@ export function toInspectionItem(body: Partial<InspectionItem>, creating: boolea
   };
   if (creating) {
     row.inspectionType = method === 'manual' ? 'manual' : 'tolerance';
-    row.processStepId = PLACEHOLDER_STEP;
     if (row.sortOrder == null) row.sortOrder = 0;
     if (!row.name) row.name = row.itemCode;
   }
   return compact(row);
 }
 
-const TO_INSPECTION_RESULT: Record<string, string> = {
-  qualified: 'PASS',
-  unqualified: 'FAIL',
-  pending: 'PENDING',
-};
-const FROM_INSPECTION_RESULT: Record<string, string> = {
-  PASS: 'qualified',
-  FAIL: 'unqualified',
-  PENDING: 'pending',
-};
-
 export function mapInspectionRecord(row: Row): InspectionRecord {
   const rawResult = text(row.result);
   return {
     id: text(row.id),
     work_card_id: text(row.workCardId),
+    step_instance_id: text(row.stepInstanceId),
     inspection_item_id: text(row.inspectionItemId),
-    result: (rawResult ? FROM_INSPECTION_RESULT[rawResult] ?? rawResult : undefined) as InspectionRecord['result'],
+    result: (rawResult ?? undefined) as InspectionRecord['result'],
     measured_value: num(row.measuredValue),
     text_value: text(row.defectDescription) ?? text(row.textValue),
     operator_name: text(row.inspector),
@@ -464,8 +456,9 @@ export function mapInspectionRecord(row: Row): InspectionRecord {
 export function toInspectionRecord(body: Partial<InspectionRecord>, creating: boolean): Row {
   const row: Row = {
     workCardId: body.work_card_id,
+    stepInstanceId: body.step_instance_id,
     inspectionItemId: body.inspection_item_id,
-    result: body.result ? TO_INSPECTION_RESULT[body.result] ?? body.result : undefined,
+    result: body.result,
     measuredValue: body.measured_value,
     defectDescription: body.text_value,
     inspector: body.operator_name,
@@ -476,9 +469,7 @@ export function toInspectionRecord(body: Partial<InspectionRecord>, creating: bo
     remark: body.remark,
   };
   if (creating) {
-    row.stepInstanceId = PLACEHOLDER_STEP;
-    if (!row.inspectionItemId) row.inspectionItemId = PLACEHOLDER_STEP;
-    if (!row.result) row.result = 'pending';
+    if (!row.result) row.result = 'PENDING';
   }
   return compact(row);
 }
@@ -556,6 +547,12 @@ export function mapStockItem(row: Row): LineStockItem {
     part_code: text(row.partCode) ?? '',
     part_name: text(row.partName),
     quantity: num(row.quantity) ?? 0,
+    barcode: text(row.barcode),
+    source_card_id: text(row.sourceCardId),
+    source_part_id: text(row.sourcePartId),
+    status: text(row.status),
+    unit: text(row.unit),
+    bin_code: text(row.binCode),
     remark: text(row.remark),
     created_at: text(row.created_at) ?? text(row.createdAt),
     updated_at: text(row.updated_at) ?? text(row.updatedAt),
@@ -568,6 +565,12 @@ export function toStockItem(body: Partial<LineStockItem>): Row {
     partCode: body.part_code,
     partName: body.part_name,
     quantity: body.quantity,
+    barcode: body.barcode,
+    sourceCardId: body.source_card_id,
+    sourcePartId: body.source_part_id,
+    status: body.status,
+    unit: body.unit,
+    binCode: body.bin_code,
     remark: body.remark,
   });
 }
@@ -581,12 +584,14 @@ export function mapOutsource(row: Row): OutsourceOrder {
     operator_name: text(row.operatorName),
     outsource_company: text(row.name),
     outsource_party: text(row.outsourceParty),
-    outsource_status: FROM_OUTSOURCE[status] ?? status,
+    // C2：保留 IPS 原始状态，页面按 ISSUED / IN_PROGRESS / RETURNED / ACCEPTED / CANCELLED 展示
+    outsource_status: status,
     part_code: text(row.partCode) ?? '',
     part_name: text(row.partName),
     quantity: num(row.quantity) ?? 1,
     send_date: text(row.issuedAt),
     receive_date: text(row.returnedAt),
+    accepted_at: text(row.acceptedAt),
     remark: text(row.remark),
     created_at: text(row.created_at) ?? text(row.createdAt),
     updated_at: text(row.updated_at) ?? text(row.updatedAt),
@@ -606,10 +611,12 @@ export function toOutsource(body: Partial<OutsourceOrder>, creating: boolean): R
     quantity: body.quantity,
     issuedAt: body.send_date,
     returnedAt: body.receive_date,
+    acceptedAt: body.accepted_at,
     remark: body.remark,
   };
   if (creating) {
-    if (!row.workCardId) row.workCardId = PLACEHOLDER_WORKSHOP_ORDER;
+    // C12：委外单必须挂真实工卡
+    if (!row.workCardId) throw new Error('创建委外单缺少 workCardId（真实工卡）');
     if (!row.status) row.status = 'ISSUED';
   }
   return compact(row);
@@ -656,8 +663,17 @@ export function mapTx(row: Row): InventoryTransaction {
     transaction_type: text(row.transactionType) ?? '',
     quantity: num(row.quantity) ?? 0,
     unit: text(row.unit),
+    operator_id: text(row.operatorId),
     operator_name: text(row.operatorName),
     transaction_time: text(row.transactionTime) ?? '',
+    work_card_id: text(row.workCardId),
+    work_card_part_id: text(row.workCardPartId),
+    stock_item_id: text(row.stockItemId),
+    source_doc_type: text(row.sourceDocType),
+    source_doc_no: text(row.sourceDocNo),
+    target_stock_id: text(row.targetStockId),
+    reason: text(row.reason),
+    related_barcode: text(row.relatedBarcode),
     remark: text(row.remark),
     created_at: text(row.created_at) ?? text(row.createdAt),
     updated_at: text(row.updated_at) ?? text(row.updatedAt),
@@ -673,8 +689,17 @@ export function toTx(body: Partial<InventoryTransaction>): Row {
     transactionType: body.transaction_type,
     quantity: body.quantity,
     unit: body.unit,
+    operatorId: body.operator_id,
     operatorName: body.operator_name,
     transactionTime: body.transaction_time,
+    workCardId: body.work_card_id,
+    workCardPartId: body.work_card_part_id,
+    stockItemId: body.stock_item_id,
+    sourceDocType: body.source_doc_type,
+    sourceDocNo: body.source_doc_no,
+    targetStockId: body.target_stock_id,
+    reason: body.reason,
+    relatedBarcode: body.related_barcode,
     remark: body.remark,
   });
 }
@@ -799,17 +824,19 @@ export function mapAgv(row: Row): AgvTask {
     taskNo: text(row.taskNo) ?? '',
     fromStation: text(row.fromStation) ?? '',
     toStation: text(row.toStation) ?? '',
+    workCardId: text(row.workCardId),
     status: text(row.status) ?? '',
     remark: text(row.remark),
   };
 }
 
 export function toAgv(body: Partial<AgvTask>): Row {
+  // EADAF 的 AgvTask 只有 taskNo/fromStation/toStation/status/workCardId；remark 未建模，不能下发
   return compact({
     taskNo: body.taskNo,
     fromStation: body.fromStation,
     toStation: body.toStation,
     status: body.status,
-    remark: body.remark,
+    workCardId: body.workCardId,
   });
 }

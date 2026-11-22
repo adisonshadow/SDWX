@@ -1,13 +1,13 @@
 /**
  * WebSocket Hub — 排产实时推送
  *
- * 事件类型见 @ips/shared WS_EVENTS。
+ * 事件类型见 @fmms/shared/ips WS_EVENTS。
  * 客户端连接时可订阅特定工位 (subscribe {workstation_code})。
  * 路径由 config.bff.wsPath 配置（默认 /ws/ips）。
  */
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Server } from 'http';
-import type { WsMessage } from '@ips/shared';
+import type { WsMessage } from '@fmms/shared/ips';
 import { config } from '../config/env.js';
 
 interface ClientMeta {

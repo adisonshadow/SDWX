@@ -13,7 +13,7 @@
   "dependencies": {
     "@ant-design/icons": "^6.2.5",
     "@ant-design/pro-components": "^2.8.10",
-    "@ips/shared": "workspace:*",
+    "@fmms/shared": "link:../../packages/shared",
     "antd": "^6.4.4",
     "axios": "^1.7.9",
     "classnames": "^2.5.1",
