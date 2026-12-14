@@ -723,7 +723,7 @@ pnpm exec tsx src/scripts/cleanup-legacy-demo.ts        # 仅剩 7 条 id=null
 
 ## 十五、安灯颜色与轮询（2026-11-22）
 
-- **呼叫类型**：`IPS:service:CallType` 新增 `lightColor`（`red` / `yellow`），`/line/call-types` 页面去掉发声/声音，改为红灯/黄灯选择；已有 5 个类型已迁移（工具/设备故障红，技术/人员/物料黄）。
+- **呼叫类型**：`IPS:service:CallType` 新增 `lightColor`（`red` / `yellow`），呼叫类型页（2026-12-15 起路径 `/master/call-types`，原 `/line/call-types` 重定向）去掉发声/声音，改为红灯/黄灯选择；已有 5 个类型已迁移（工具/设备故障红，技术/人员/物料黄）。
 - **发起呼叫**：`POST /api/op/call` 现在必须带 `station_code`，缺工位或工位不存在返回 400；`NotificationLog` 按工位落库。
 - **轮询 API**：`GET /api/andon/status?workstation_code=OP02-1`（web BFF 5180，无会话，供 measurement-exe）。只统计该工位 `sent/accepted` 的呼叫，红灯优先，无活动呼叫返回绿灯；响应含 `status/light/message/taskId/updatedAt/workstationCode`。（2026-11-22 晚状态机改为「已接受绿灯、完成熄灭」，见 §十六）
 - **measurement-exe**：通用设置新增工位编号（`config.json` 顶层 `workstationCode`）；安灯轮询自动追加 `workstation_code`；启用安灯时地址为空也允许保存（只不轮询），修复“启用后重开又变未启用”的问题。
@@ -1038,13 +1038,15 @@ pnpm exec tsx src/scripts/cleanup-legacy-demo.ts        # 仅剩 7 条 id=null
 
 ---
 
-## 二十三、IPS 管理端新增「系统管理 → 组织与用户」（复制 naili PCS `/system/org`，2026-12-15）
+## 二十三、IPS 管理端新增「基础配置 → 组织与用户」（复制 naili PCS `/system/org`，2026-12-15）
 
-> 需求：把 `D:\DEV\naili\PCS` 的 `/system/org` 页面功能复制到当前 SDWX 的 IPS 管理端（新增 `/system/org`），**不要顶部 Alert、不要显示「权限映射」**；按 IPS/故检修理线适配。
+> 需求：把 `D:\DEV\naili\PCS` 的 `/system/org` 页面功能复制到当前 SDWX 的 IPS 管理端（IPS 侧路径 `/master/org`），**不要顶部 Alert、不要显示「权限映射」**；按 IPS/故检修理线适配。
+>
+> 菜单调整（2026-12-15 后续）：取消独立的「系统管理」顶级菜单，**组织与用户移入「基础配置」**；同时将「呼叫类型」从「高级产线业务」移入「基础配置」（`/master/call-types`）。旧路径 `/system/org`、`/system`、`/line/call-types` 均自动重定向到新地址，避免既有书签/链接失效。
 
 ### 23.1 实现内容
 
-- **页面**：`IPS/frontend/src/pages/System/Org/index.tsx`（route `/system/org`，菜单「系统管理 → 组织与用户」）+ `services/system.ts`。
+- **页面**：`IPS/frontend/src/pages/System/Org/index.tsx`（route `/master/org`，菜单「基础配置 → 组织与用户」；旧 `/system/org` 重定向）+ `services/system.ts`。
   - 复制能力：组织树（仅绑定到 IPS 的「故检修理线」及其 7 个下级组织 + 观察者只读逻辑）、新增下级组织、编辑组织（名称/状态/描述/上级组织，顶级组织不可改上级、不能移动到自己的下级）、按组织筛选用户、添加人员（自动生成 6 位临时密码并弹窗展示/复制）、编辑用户（姓名/邮箱/手机/状态/组织/角色，超级管理员与范围外用户不可编辑）、角色列表页签。
   - **移除**：顶部「账号与角色来自 EADAF IAM」信息 Alert；「PCS 权限映射」页签及 `getPermissionMatrix` 请求/矩阵状态。保留加载失败时的错误提示（条件显示）。
   - 文案适配：`PCS` → `IPS`（如「非本应用组织，IPS 不可编辑」「至少选择一个 IPS 角色」）；角色下拉仅显示 IPS 应用绑定的 8 个 `ips:*` 角色。
@@ -1057,14 +1059,14 @@ pnpm exec tsx src/scripts/cleanup-legacy-demo.ts        # 仅剩 7 条 id=null
   - `PUT /users/:id`（不可编辑超管/范围外用户；支持姓名/邮箱/手机/状态/组织/角色；邮箱/手机传 `null` 可清空）。
   - 数据源：EADAF 平台内置 IAM API；经 `EADAFClient.builtin()` 用 **IPS 应用令牌**调用；EADAF 业务错误（含 HTTP 200 + body.code=400）正确透传状态码与消息。
 - **EADAF 应用配置**（`org:setup --apply` 幂等写入）：IPS 应用 `builtin_api_scope.permissionCodes` 追加 `authorization:role:list`、`organization:department:create/tree/update`、`user:account:assign_roles/create/get/list/update`；应用 `role_ids` 绑定 8 个 IPS 业务角色（可分配角色范围）。
-- **权限/菜单**：后端接口需 `ips:user:manage`（生产准备技术员/超级管理员直通）；AppLayout 启动时以 `GET /api/ips/system/roles` 探测权限，无权限则隐藏「系统管理」菜单；直接访问 `/system/org` 时 BFF 返回 403 并在页面显示加载失败信息。
+- **权限/菜单**：后端接口需 `ips:user:manage`（生产准备技术员/超级管理员直通）；AppLayout 启动时以 `GET /api/ips/system/roles` 探测权限，无权限则仅隐藏「基础配置 → 组织与用户」菜单项（基础配置其它菜单照常显示）；直接访问 `/master/org` 时 BFF 返回 403 并在页面显示加载失败信息。
 
 ### 23.2 验证
 
 - `org:setup -- --apply`：幂等更新 IPS 应用权限码/角色绑定；应用令牌调用 `/api/v1/departments/tree`、`/api/v1/users`、`/api/v1/roles` 均由 403 变为 200。
 - `org:verify`：**PASS**（新增：IPS 应用内置 API 权限/8 角色绑定、组织树仅故检修理线+7 下级、用户 17 个=12 演示+5 超管、角色 8 个、操作员访问 `/system/*` 403、生产准备技术员 200）。
 - 接口实测（生产准备技术员令牌）：新建下级组织 → 新建用户（返回 6 位临时密码）→ 编辑用户（改名/手机号/角色/清空邮箱/停用）→ 查询确认 → 清理临时用户与组织；重复用户名返回 400「用户名已存在」；操作员访问返回 403；临时数据已清理。
-- 前端：`@ips/frontend` typecheck + build 通过；6082 `/system/org` 路由 200；页面源码/转换产物不含顶部 EADAF IAM Alert 与「权限映射」；`AppLayout` 菜单按权限显示；页面 HMR 已生效。
+- 前端：`@ips/frontend` typecheck + build 通过；6082 `/master/org` 路由 200（`/system/org`、`/system` 重定向至 `/master/org`；`/line/call-types` 重定向至 `/master/call-types`）；页面源码/转换产物不含顶部 EADAF IAM Alert 与「权限映射」；`AppLayout` 按权限隐藏组织与用户菜单项；页面 HMR 已生效。
 - 既有回归不受影响：`qa:regression` 38/38、`qa:craft-regression` 37/37、`demo:verify` PASS（本轮页面改动后再复核）。
 
 ### 23.3 说明/边界

@@ -127,8 +127,9 @@ export function AppRoutes() {
         <Route path="/analytics" element={<Navigate to="/analytics/report" replace />} />
         <Route path="/analytics/report" element={<Suspense fallback={<PageLoading />}><AnalyticsReportPage /></Suspense>} />
 
-        {/* 系统管理 */}
-        <Route path="/system/org" element={<Suspense fallback={<PageLoading />}><SystemOrgPage /></Suspense>} />
+        {/* 旧「系统管理」入口重定向：组织与用户已移入基础配置 */}
+        <Route path="/system" element={<Navigate to="/master/org" replace />} />
+        <Route path="/system/org" element={<Navigate to="/master/org" replace />} />
 
         {/* 工艺管理 */}
         <Route path="/craft" element={<Navigate to="/craft/bom" replace />} />
@@ -148,14 +149,17 @@ export function AppRoutes() {
         <Route path="/line/screen" element={<Suspense fallback={<PageLoading />}><ProductionScreenConfigPage /></Suspense>} />
         <Route path="/line/sorting-guide" element={<Suspense fallback={<PageLoading />}><SortingGuideListPage /></Suspense>} />
         <Route path="/line/sorting-guide/:id" element={<Suspense fallback={<PageLoading />}><SortingGuideEditPage /></Suspense>} />
-        <Route path="/line/call-types" element={<Suspense fallback={<PageLoading />}><CallTypesPage /></Suspense>} />
+        {/* 呼叫类型已移入基础配置；旧链接重定向 */}
+        <Route path="/line/call-types" element={<Navigate to="/master/call-types" replace />} />
         <Route path="/line/call-logs" element={<Suspense fallback={<PageLoading />}><CallLogsPage /></Suspense>} />
 
         {/* 基础配置 */}
         <Route path="/master" element={<Navigate to="/master/workstations" replace />} />
         <Route path="/master/general-settings" element={<Suspense fallback={<PageLoading />}><GeneralSettingsPage /></Suspense>} />
+        <Route path="/master/org" element={<Suspense fallback={<PageLoading />}><SystemOrgPage /></Suspense>} />
         <Route path="/master/area-types" element={<Suspense fallback={<PageLoading />}><AreaTypeConfigPage /></Suspense>} />
         <Route path="/master/workstations" element={<Suspense fallback={<PageLoading />}><WorkstationConfigPage /></Suspense>} />
+        <Route path="/master/call-types" element={<Suspense fallback={<PageLoading />}><CallTypesPage /></Suspense>} />
         <Route path="/master/materials" element={<Suspense fallback={<PageLoading />}><MaterialListPage /></Suspense>} />
         <Route path="/master/materials/:id" element={<Suspense fallback={<PageLoading />}><MaterialDetailPage /></Suspense>} />
         <Route path="/master/material-tags" element={<Suspense fallback={<PageLoading />}><MaterialTagsPage /></Suspense>} />

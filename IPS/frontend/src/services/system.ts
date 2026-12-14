@@ -1,5 +1,5 @@
 /**
- * 系统管理 → 组织与用户（代理 EADAF IAM）
+ * 基础配置 → 组织与用户（代理 EADAF IAM）
  */
 import { request } from '@/utils/request';
 import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';

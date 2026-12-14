@@ -37,7 +37,7 @@ export default function AppLayout() {
   const user = useUserStore((s) => s.user);
 
   const routeMeta = findRouteMeta(location.pathname);
-  // 「系统管理 → 组织与用户」仅对具备 ips:user:manage（生产准备技术员/超管）的账号显示；
+  // 「基础配置 → 组织与用户」仅对具备 ips:user:manage（生产准备技术员/超管）的账号显示；
   // 以实际 BFF 接口判定（与后端同一权限守卫），避免无权限账号看到后可点进报 403。
   const [canManageOrg, setCanManageOrg] = useState(false);
   useEffect(() => {
@@ -45,9 +45,10 @@ export default function AppLayout() {
       .then(() => setCanManageOrg(true))
       .catch(() => setCanManageOrg(false));
   }, []);
-  const menuData = decorateIcons(buildMenuData()).filter(
-    (item) => canManageOrg || item.path !== '/system',
-  );
+  const menuData = decorateIcons(buildMenuData()).map((item) => ({
+    ...item,
+    children: item.children?.filter((child) => canManageOrg || child.path !== '/master/org'),
+  }));
 
   const handleLogout = () => {
     // 跳 EADAF 单点登出：撤销平台会话，IPS/工位端/通知端一起失效
