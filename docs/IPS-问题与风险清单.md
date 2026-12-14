@@ -1124,3 +1124,34 @@ pnpm exec tsx src/scripts/cleanup-legacy-demo.ts        # 仅剩 7 条 id=null
 - 接口：`GET /gantt/overview?pastDays=10` 返回 `unscheduled = {count:1, orders:[{no:'GAN-DEMO-001',status:'IN_PROGRESS',cardCount:14,pendingCount:3}]}`；`POST /engine/run {workshopOrderId:<已完工令号>}` 返回 200 `{effected:0,total:0,skipped:0}`（局部重算作用域正确且不改数据）。
 - 前端：`@ips/frontend` typecheck + build 通过；6082 Gantt 转换产物含 `Drawer`/`立即排产`/`runEngine`，不再有按钮 `navigate('/engine/monitor')`（仅抽屉底部保留「查看日志」入口）。
 - 说明：本轮未实际对 GAN 的 3 张待生效卡执行排产（避免改动演示数据/游离池断言）；用户点击「立即排产」时按上述链路执行。
+
+---
+
+## 二十六、创建非例行工卡页按令号投产向导版式优化（2026-12-15）
+
+### 26.1 调整内容
+
+- **参照**：`/plan/orders/launch`（令号投产向导：顶部渐变说明条、左侧编号卡片表单、右侧粘性预览 + 确认按钮 + 「将执行」步骤）。
+- **新布局**（`/dispatch/non-routine/create`）：
+  - 顶部 hero 说明条替代原单独 Alert（说明「待接受」插入、独立工序实例、WBS 1.09 分支、不预占计划时段、顺延由引擎处理）；
+  - 左侧三张编号卡片：① 选择令号与参照工序 ② 插单位置与排程参数 ③ 影响评估；两列栅格，窄屏自适应单列；
+  - 右侧粘性「插单预览」：车间令号、参照工序、工序名称（含自动后缀预览）、目标工位、插入位置（当前管道 N 张）、优先级、预计工时、影响评估（红字提示挤占数）、完整度标签（信息完整/待完善）、确认插单按钮（未完整禁用）；下方「将执行」步骤；
+  - 新增跳转链接：车间令号「去令号投产」、参照工序「查看单台计划」（选令号后出现）、目标工位「工位配置」（均新窗口打开，不丢表单）。
+- **交互改进**：
+  - 车间令号下拉仅列**未完工/未取消**令号（后端会拒绝终态令号），带状态中文；无可用时提示去令号投产；
+  - 参照工序选项改为选令号后加载为受控 options（该令号工卡关联工序实例；无则兜底全量工序实例），带 loading；
+  - 插入位置提示按「当前管道最大序号 + 1」给出末尾位置（管道序号可能不连续，避免误用「张数+1」）；
+  - 影响评估：标红预计被挤占行（自定义浅红背景）、优先级中文标签、空态/加载态、刷新预览；操作失败不抛未处理异常；
+  - 提交：先重新拉取影响评估再弹确认（避免旧数据）；确认弹窗展示工序名/工位/插入位/挤占数及前 5 张被挤占工卡；创建失败 `message.error` 提示（原 `onOk` 未 catch）；
+  - 预览值随表单实时更新（`onValuesChange`），非例行工序名称留空时预览「参照工序名称（非例行）」。
+- **顺带清理**：本次涉及的 `System/Org`、甘特未排产抽屉、非例行页的 `Alert` 改用 antd 6 的 `title`（消除 `message is deprecated` 警告）；甘特 `Drawer` 由 `width` 改为 `size`；移除与 `initialValues` 冲突的 `ProFormDigit initialValue`。
+
+### 26.2 验证
+
+- 浏览器实测（Edge headless + CDP，admin 登录真实页面）：
+  - 初始渲染正常，无页面异常；截图见 `docs/assets/非例行工卡-创建-IPS.png`；
+  - 选令号 `LG-LH-20261101` → 参照工序自动加载并选 `扭力臂/轮轴装配` → 目标工位 `OP03（修理工位）`：右侧预览全部更新，插入位置显示「第 1 位（当前管道 9 张）」，影响评估「管道当前 9 张，预计挤占 9 张」，标红 9 行，末尾提示「填 38 即排在末尾」；
+  - 点击「确认插单」弹出确认框（工序/工位/位置/挤占数/被挤占前 5 张）；点取消关闭，未实际插单（未改动演示数据）；全程无 console error/warning（除 ProLayout 内部既有的 Drawer 提示外，本轮已消除本页新增告警）；
+  - 令号下拉仅 3 个未完工令号（LG-NLG-20261102 / LG-LH-20261101 / GAN-DEMO-001），已完成/取消令号已过滤。
+- 静态检查：`@ips/frontend` typecheck + build 通过；`qa:regression`（含 F1 非例行分支、F2 负向、F3 非例行 WBS）与 `demo:verify` 通过（接口/数据行为未改）。
+- 说明：本轮未在浏览器真正提交插单（避免新增演示数据）；提交体字段与旧页面完全一致（workshopOrderId/operationInstanceId/workstationId/priority/pipelineOrder/operationName/standardHours/remark）。

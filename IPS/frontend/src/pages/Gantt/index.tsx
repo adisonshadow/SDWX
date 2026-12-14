@@ -666,7 +666,7 @@ export default function GanttPage() {
         title={`未排产令号（${unscheduledCount}）`}
         open={unscheduledOpen}
         onClose={() => setUnscheduledOpen(false)}
-        width={780}
+        size={780}
         extra={
           <Space>
             <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
@@ -688,7 +688,7 @@ export default function GanttPage() {
           type="info"
           showIcon
           style={{ marginBottom: 12 }}
-          message="可直接在这里触发排产，不需要跳转引擎监控"
+          title="可直接在这里触发排产，不需要跳转引擎监控"
           description="未排产 = 未完工/未取消、且仍有待生效（PENDING_EFFECTIVE）或未排期工卡的令号。「立即排产」只重算该令号的待生效工卡；若显示生效 0 张，说明没有待生效工卡可排，请到「单台计划(WBS)」或「游离工卡池」处理工卡状态/计划时段。"
         />
         {unscheduledOrders.length === 0 ? (

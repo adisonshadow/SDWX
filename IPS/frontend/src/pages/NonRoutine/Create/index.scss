@@ -1,0 +1,188 @@
+/* 创建非例行工卡：左表单 + 右插单预览（与令号投产向导同一版式） */
+
+.non-routine-page {
+  max-width: 1400px;
+  padding: 0 24px 24px;
+  margin: 0 auto;
+}
+
+.non-routine-hero {
+  padding: 16px 20px;
+  margin-bottom: 16px;
+  background: linear-gradient(120deg, #f0f7ff, #f7fbff 55%, #ffffff);
+  border: 1px solid #e6f0fa;
+  border-radius: 12px;
+
+  &__title {
+    font-size: 16px;
+    font-weight: 600;
+    color: #1f2d3d;
+  }
+
+  &__desc {
+    margin-top: 4px;
+    font-size: 12.5px;
+    line-height: 1.7;
+    color: rgba(0, 0, 0, 0.55);
+  }
+}
+
+.non-routine-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 16px;
+  align-items: start;
+}
+
+.non-routine-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.non-routine-card {
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(16, 42, 73, 0.04);
+
+  .ant-card-head {
+    min-height: 58px;
+    border-bottom: 1px dashed #eef2f7;
+  }
+
+  .ant-card-body {
+    padding-top: 18px;
+  }
+}
+
+.non-routine-section {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+
+  &__index {
+    display: inline-flex;
+    flex: 0 0 24px;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #1677ff;
+    background: #e6f4ff;
+    border-radius: 50%;
+  }
+
+  &__title {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.2;
+    color: #1f2d3d;
+  }
+
+  &__desc {
+    margin-top: 2px;
+    font-size: 12px;
+    font-weight: 400;
+    color: rgba(0, 0, 0, 0.45);
+  }
+}
+
+.non-routine-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 20px;
+}
+
+.non-routine-col-full {
+  grid-column: 1 / -1;
+}
+
+.non-routine-side {
+  position: sticky;
+  top: 84px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.non-routine-summary {
+  border-color: #d6e8ff;
+  border-radius: 12px;
+  box-shadow: 0 4px 16px rgba(22, 119, 255, 0.08);
+
+  .ant-card-head {
+    border-bottom: 1px dashed #e6f0fa;
+  }
+
+  &__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    font-size: 12.5px;
+    border-bottom: 1px dashed #f0f0f0;
+
+    span {
+      flex: 0 0 auto;
+      color: rgba(0, 0, 0, 0.45);
+    }
+
+    b {
+      overflow: hidden;
+      font-weight: 500;
+      color: #1f2d3d;
+      text-align: right;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  &__hint {
+    padding: 8px 10px;
+    margin: 12px 0;
+    font-size: 12px;
+    line-height: 1.6;
+    color: #ad6800;
+    background: #fffbe6;
+    border: 1px solid #ffe58f;
+    border-radius: 8px;
+  }
+}
+
+.non-routine-steps {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.9;
+  color: rgba(0, 0, 0, 0.65);
+}
+
+/* 影响评估：预计被挤占/顺延的工卡行标红 */
+.non-routine-impact-displaced {
+  > td {
+    background: #fff2f0 !important;
+  }
+
+  &:hover > td {
+    background: #ffe7e3 !important;
+  }
+}
+
+@media (max-width: 1200px) {
+  .non-routine-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .non-routine-side {
+    position: static;
+  }
+}
+
+@media (max-width: 720px) {
+  .non-routine-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

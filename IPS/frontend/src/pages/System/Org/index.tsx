@@ -401,7 +401,7 @@ export default function SystemOrgPage() {
       }
     >
       {contextHolder}
-      {error ? <Alert type="error" showIcon message="组织数据加载失败" description={error} style={{ marginBottom: 16 }} /> : null}
+      {error ? <Alert type="error" showIcon title="组织数据加载失败" description={error} style={{ marginBottom: 16 }} /> : null}
       <Card className="panel-card">
           <Tabs
             defaultActiveKey={new URLSearchParams(window.location.search).get('tab') || 'org-users'}
@@ -415,7 +415,7 @@ export default function SystemOrgPage() {
                     <Alert
                       type="error"
                       showIcon
-                      message="组织架构加载失败"
+                      title="组织架构加载失败"
                       description={orgError}
                       style={{ marginBottom: 16 }}
                     />
@@ -486,7 +486,7 @@ export default function SystemOrgPage() {
                         <Alert
                           type="info"
                           showIcon
-                          message="观察者组织不展示人员明细"
+                          title="观察者组织不展示人员明细"
                           description="观察者组织由 EADAF 管理，IPS 只显示该组织这一层，不能查看/编辑其人员。"
                           style={{ marginBottom: 12 }}
                         />
@@ -515,7 +515,7 @@ export default function SystemOrgPage() {
                     <Alert
                       type="warning"
                       showIcon
-                      message="本应用尚未绑定角色"
+                      title="本应用尚未绑定角色"
                       description="请先在 EADAF 应用编辑页的「可绑定角色」中勾选 IPS 角色（或执行 org:setup --apply），这里才会出现可分配角色。"
                       style={{ marginBottom: 12 }}
                     />
@@ -686,7 +686,7 @@ export default function SystemOrgPage() {
             <Alert
               type="info"
               showIcon
-              message="创建后自动生成 6 位临时密码"
+              title="创建后自动生成 6 位临时密码"
               description="密码只展示一次，请复制并交给用户；用户首次登录后建议立即修改。"
             />
           )}
