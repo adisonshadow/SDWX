@@ -16,6 +16,7 @@ import { mapRouter } from './advanced-line/map.routes.js';
 import { appSettingsRouter } from './routes/appSettings.routes.js';
 import { factoryOrderRouter } from './routes/factoryOrder.routes.js';
 import { systemRouter } from './routes/system.routes.js';
+import { brandingRouter } from './routes/branding.routes.js';
 
 export function createApp(): express.Application {
   const app = express();
@@ -44,6 +45,8 @@ export function createApp(): express.Application {
   // 刷新访问令牌（无会话）。必须在其它带 authenticate 的 /api/ips 路由之前挂载，
   // 否则会被先挂载的 router.use(authenticate) 拦成 401。
   app.use('/api/ips', sessionRouter);
+  // 公开品牌信息（系统名称/Logo，登录页也需要）：必须在带 router.use(authenticate) 的路由之前
+  app.use('/api/ips', brandingRouter);
   // 业务路由（全部经 authenticate 保护）
   app.use('/api/ips/crud', crudRouter); // 通用 CRUD 代理（全部实体）
   // 系统管理（组织与用户）：代理 EADAF IAM；需 ips:user:manage；必须在 opRouter 的 router.use(authenticate) 之前

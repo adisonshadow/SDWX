@@ -16,6 +16,7 @@ import AnimatedOutlet from '@/components/AnimatedOutlet';
 import { buildMenuData, findRouteMeta } from '@/routes/config';
 import { resolveMenuIcon } from '@/constants/menu';
 import { useUserStore } from '@/store/useUserStore';
+import { useBrandingStore } from '@/store/useBrandingStore';
 import { logout } from '@/auth/auth';
 import { request } from '@/utils/request';
 import defaultSettings from '../../config/defaultSettings';
@@ -35,6 +36,17 @@ export default function AppLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const user = useUserStore((s) => s.user);
+  const systemName = useBrandingStore((s) => s.systemName);
+  const logoUrl = useBrandingStore((s) => s.logoUrl);
+  const loadBranding = useBrandingStore((s) => s.load);
+
+  useEffect(() => {
+    void loadBranding();
+  }, [loadBranding]);
+
+  useEffect(() => {
+    document.title = systemName;
+  }, [systemName]);
 
   const routeMeta = findRouteMeta(location.pathname);
   // 「基础配置 → 组织与用户」仅对具备 ips:user:manage（生产准备技术员/超管）的账号显示；
@@ -58,9 +70,9 @@ export default function AppLayout() {
   return (
     <ProLayout
       {...defaultSettings}
+      logo={logoUrl}
+      title={systemName}
       location={{ pathname: location.pathname }}
-      logo={defaultSettings.logo}
-      title={defaultSettings.title}
       menuDataRender={() => menuData}
       menuItemRender={(item, dom) => (item.path ? <Link to={item.path}>{dom}</Link> : dom)}
       contentStyle={

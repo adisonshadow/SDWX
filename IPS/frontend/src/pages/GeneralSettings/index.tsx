@@ -7,22 +7,28 @@
 import { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
 import { PageContainer } from '@ant-design/pro-components';
-import { Button, Card, Input, InputNumber, Select, Space, Spin, Typography } from 'antd';
-import { SaveOutlined, UndoOutlined } from '@ant-design/icons';
+import { Button, Card, Input, InputNumber, Select, Space, Spin, Typography, Upload } from 'antd';
+import { DeleteOutlined, SaveOutlined, UndoOutlined, UploadOutlined } from '@ant-design/icons';
 import TitleWithHelp from '@/components/TitleWithHelp';
 import { message } from '@/utils/antdAppApis';
-import { getApiData, isApiSuccess } from '@/utils/apiResponse';
+import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
 import {
   DEFAULT_APP_SETTINGS,
+  DEFAULT_LOGO_URL,
   GANTT_PAST_DAYS_MAX,
   GANTT_PAST_DAYS_MIN,
+  LOGO_MAX_SIZE_MB,
   PREFIX_MAX_LENGTH,
+  SYSTEM_NAME_MAX_LENGTH,
   getAppSettings,
   normalizePrefix,
+  removeSystemLogo,
   resetAppSettings,
   saveAppSettings,
+  uploadSystemLogo,
   type AppSettings,
 } from '@/services/appSettings';
+import { useBrandingStore } from '@/store/useBrandingStore';
 
 const { Text } = Typography;
 
@@ -40,6 +46,16 @@ export default function GeneralSettingsPage() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [logoBusy, setLogoBusy] = useState(false);
+  const setBranding = useBrandingStore((s) => s.setBranding);
+
+  /** 设置同步到品牌 store（顶部导航/登录页即时生效） */
+  const syncBranding = (next: AppSettings) => {
+    setBranding({
+      systemName: next.systemName || DEFAULT_APP_SETTINGS.systemName,
+      logoUrl: next.logoUrl || DEFAULT_LOGO_URL,
+    });
+  };
 
   // 读取服务端配置；首次进入时把旧的浏览器本地配置迁移过去
   useEffect(() => {
@@ -89,7 +105,10 @@ export default function GeneralSettingsPage() {
           }
         }
 
-        if (active) setSettings(server);
+        if (active) {
+          setSettings(server);
+          syncBranding(server);
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -101,6 +120,10 @@ export default function GeneralSettingsPage() {
   }, []);
 
   const save = async () => {
+    if (!settings.systemName.trim()) {
+      message.warning('系统名称不能为空');
+      return;
+    }
     setSaving(true);
     try {
       const res = await saveAppSettings(settings);
@@ -108,8 +131,12 @@ export default function GeneralSettingsPage() {
         message.error('保存失败，请确认后端服务可用');
         return;
       }
-      setSettings(getApiData<AppSettings>(res) ?? settings);
+      const next = getApiData<AppSettings>(res) ?? settings;
+      setSettings(next);
+      syncBranding(next);
       message.success('通用设置已保存（服务端）');
+    } catch (e) {
+      message.error((e as Error)?.message || '保存失败，请确认后端服务可用');
     } finally {
       setSaving(false);
     }
@@ -120,11 +147,62 @@ export default function GeneralSettingsPage() {
     try {
       const res = await resetAppSettings();
       if (isApiSuccess(res)) {
-        setSettings(getApiData<AppSettings>(res) ?? DEFAULT_APP_SETTINGS);
+        const next = getApiData<AppSettings>(res) ?? DEFAULT_APP_SETTINGS;
+        setSettings(next);
+        syncBranding(next);
         message.success('已恢复默认设置');
       }
+    } catch (e) {
+      message.error((e as Error)?.message || '恢复默认失败');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleLogoUpload = async (file: File) => {
+    if (!file) return;
+    if (file.size > LOGO_MAX_SIZE_MB * 1024 * 1024) {
+      message.warning(`Logo 文件不能超过 ${LOGO_MAX_SIZE_MB}MB`);
+      return;
+    }
+    setLogoBusy(true);
+    try {
+      const res = await uploadSystemLogo(file);
+      if (!isApiSuccess(res)) {
+        message.error(getApiErrorMessage(res, 'Logo 上传失败'));
+        return;
+      }
+      const next = getApiData<AppSettings>(res);
+      if (next) {
+        setSettings(next);
+        syncBranding(next);
+        message.success('Logo 已更新并生效');
+      }
+    } catch (e) {
+      message.error((e as Error)?.message || 'Logo 上传失败');
+    } finally {
+      setLogoBusy(false);
+    }
+  };
+
+  const handleLogoRemove = async () => {
+    setLogoBusy(true);
+    try {
+      const res = await removeSystemLogo();
+      if (!isApiSuccess(res)) {
+        message.error(getApiErrorMessage(res, '恢复默认 Logo 失败'));
+        return;
+      }
+      const next = getApiData<AppSettings>(res);
+      if (next) {
+        setSettings(next);
+        syncBranding(next);
+        message.success('已恢复默认 Logo');
+      }
+    } catch (e) {
+      message.error((e as Error)?.message || '恢复默认 Logo 失败');
+    } finally {
+      setLogoBusy(false);
     }
   };
 
@@ -148,6 +226,105 @@ export default function GeneralSettingsPage() {
     <PageContainer pageHeaderRender={() => <></>}>
       <Spin spinning={loading}>
         <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+          <Card
+            title={
+              <TitleWithHelp
+                title="品牌与系统名称"
+                help="系统名称显示在顶部导航、登录页与浏览器标题；Logo 用于顶部导航与登录页。Logo 支持 PNG/JPG/WebP/SVG（≤2MB），建议横向透明背景、高度约 32–40px。上传/移除 Logo 立即生效；系统名称修改后点击「保存」生效。"
+              />
+            }
+            extra={
+              <Space>
+                <Button icon={<UndoOutlined />} loading={saving} onClick={() => void reset()}>
+                  恢复默认
+                </Button>
+                <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={() => void save()}>
+                  保存
+                </Button>
+              </Space>
+            }
+          >
+            <div>
+              <div style={{ marginBottom: 8 }}>系统名称</div>
+              <Space size={12} align="center" wrap>
+                <Input
+                  value={settings.systemName}
+                  maxLength={SYSTEM_NAME_MAX_LENGTH}
+                  showCount
+                  placeholder="例如：IPS 智能排产系统"
+                  style={{ width: 360 }}
+                  onChange={(event) =>
+                    setSettings((prev) => ({ ...prev, systemName: event.target.value }))
+                  }
+                />
+                <Text type="secondary">
+                  显示在顶部导航、登录页与浏览器标题；最多 {SYSTEM_NAME_MAX_LENGTH} 个字符
+                </Text>
+              </Space>
+            </div>
+            <div style={{ marginTop: 18 }}>
+              <div style={{ marginBottom: 8 }}>系统 Logo</div>
+              <Space size={16} align="center" wrap>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    height: 64,
+                    minWidth: 180,
+                    padding: '6px 12px',
+                    border: '1px solid #f0f0f0',
+                    borderRadius: 8,
+                    background: '#fff',
+                  }}
+                >
+                  <img
+                    key={settings.logoUrl ?? DEFAULT_LOGO_URL}
+                    src={settings.logoUrl || DEFAULT_LOGO_URL}
+                    alt="系统 Logo"
+                    style={{ height: 48, maxWidth: 240, objectFit: 'contain' }}
+                    onError={(event) => {
+                      const img = event.currentTarget;
+                      if (img.dataset.fallback !== '1') {
+                        img.dataset.fallback = '1';
+                        img.src = DEFAULT_LOGO_URL;
+                      }
+                    }}
+                  />
+                </div>
+                <Space orientation="vertical" size={8}>
+                  <Space>
+                    <Upload
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      showUploadList={false}
+                      beforeUpload={(file) => {
+                        void handleLogoUpload(file as File);
+                        return false;
+                      }}
+                    >
+                      <Button icon={<UploadOutlined />} loading={logoBusy}>
+                        上传 Logo
+                      </Button>
+                    </Upload>
+                    <Button
+                      icon={<DeleteOutlined />}
+                      loading={logoBusy}
+                      disabled={!settings.logoObjectId}
+                      onClick={() => void handleLogoRemove()}
+                    >
+                      恢复默认 Logo
+                    </Button>
+                  </Space>
+                  <Text type="secondary">
+                    支持 PNG / JPG / WebP / SVG，≤{LOGO_MAX_SIZE_MB}MB；建议横向透明背景（高度约
+                    32–40px）；上传/移除立即生效
+                    {settings.logoFileName ? `；当前文件：${settings.logoFileName}` : '；当前为默认 Logo'}
+                  </Text>
+                </Space>
+              </Space>
+            </div>
+          </Card>
+
           <Card
             title={
               <TitleWithHelp

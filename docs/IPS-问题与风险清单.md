@@ -1075,3 +1075,30 @@ pnpm exec tsx src/scripts/cleanup-legacy-demo.ts        # 仅剩 7 条 id=null
 - 新建用户沿用 EADAF 规则 `must_change_password=true`（首次登录需改密）；与演示账号（已清该标记）不同，属预期。
 - 未实现组织/用户删除（与 naili `/system/org` 一致：删除仍在 EADAF 控制台执行）；未实现密码重置按钮（EADAF 控制台/后续可加）。
 - 新建用户需至少选择一个 IPS 角色；角色可选范围 = IPS 应用「可绑定角色」（当前 8 个 `ips:*`）。修改应用可绑定角色请在 EADAF 控制台或扩展 `org:setup`。
+
+---
+
+## 二十四、通用设置支持「系统名称」与「Logo」（2026-12-15）
+
+### 24.1 实现
+
+- **配置项**（`IPS/backend/src/lib/appSettings.ts`，持久化 `IPS/backend/data/app-settings.json`）：
+  - `systemName`：系统名称，默认 `IPS 智能排产系统`，最长 60 字符；
+  - `logoObjectId` / `logoFileName`：自定义 Logo 的 EADAF 对象存储 id 与文件名；为空时使用默认 `/images/sdlogo.svg`；
+  - 接口返回附带计算字段 `logoUrl`（自定义 → `/api/ips/branding/logo?v=<objectId>`；默认 → `/images/sdlogo.svg`），不落盘。
+- **页面**：`基础配置 → 通用设置`（`/master/general-settings`）新增顶部「品牌与系统名称」卡片：系统名称输入（保存生效）；Logo 预览、上传（PNG/JPG/JPEG/WebP/SVG，≤2MB）、恢复默认 Logo（上传/移除立即生效）；显示当前文件名；「恢复默认」同时恢复系统名称与 Logo。
+- **全局生效**：
+  - 顶部导航：`AppLayout` 的 `ProLayout` `logo`/`title` 改用品牌 store（`useBrandingStore`），不再固定 `defaultSettings`；
+  - 登录页：`LoginPage` Logo/标题使用品牌 store，图片加载失败自动回退默认 Logo；
+  - 浏览器标题：`document.title = systemName`（AppLayout/LoginPage）；
+  - 修改保存/上传/移除后同步品牌 store，顶部导航无需刷新即时更新。
+- **接口**：
+  - 公开：`GET /api/ips/branding`（`{systemName, logoUrl, logoFileName}`）；`GET /api/ips/branding/logo`（代理 EADAF 对象存储返回图片；未配置 404；SVG 加 CSP sandbox 头）；
+  - 登录：`PUT /config/app-settings` 支持 `systemName`（空值/超长 400）；`POST /config/app-settings/logo`（multipart `file`，≤2MB，非图片 400）；`DELETE /config/app-settings/logo`（恢复默认）；`GET`/`PUT`/`reset` 均返回 `logoUrl`。
+  - 公开品牌路由挂在带 `authenticate` 的 `/api/ips` 路由之前，登录页未登录也可读取系统名称/Logo。
+
+### 24.2 验证
+
+- 接口实测（admin 令牌）：`GET /branding` 默认返回 `IPS 智能排产系统` + `/images/sdlogo.svg`；`PUT` 空名称 → 400「系统名称不能为空」；改名为「QA 测试系统名称」→ `/branding` 同步；上传 1×1 PNG → 返回 `logoObjectId/logoFileName` 与 `/api/ips/branding/logo?v=…`，公开 `GET /branding/logo` 200 图片（EADAF 预览转码为 WebP，浏览器可显示）；上传 `.txt` → 400；`DELETE logo` → 恢复默认 `logoUrl`、`/branding/logo` 404；最后恢复原系统名称并确认 `/branding` 为默认值（未留测试配置）。
+- 前端：`@ips/frontend` typecheck + build 通过；6082 经 Vite 代理访问 `/api/ips/branding` 200；`GeneralSettings`/`LoginPage`/`AppLayout`/`appSettings` 转换产物包含品牌逻辑；`AppLayout` 已接 `logo={logoUrl}`/`title={systemName}`。
+- 说明：EADAF 对象预览会转码图片（PNG 上传后返回 `image/webp`），属平台行为；替换 Logo 后旧对象保留在 EADAF 存储（未做删除）。

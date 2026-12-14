@@ -10,6 +10,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export interface AppSettings {
+  /** 系统名称（顶部导航、登录页、浏览器标题） */
+  systemName: string;
+  /** 自定义 Logo 的 EADAF 对象存储 objectId；为空使用默认 /images/sdlogo.svg */
+  logoObjectId: string | null;
+  logoFileName: string | null;
   /** 甘特图默认回看天数（今天往前推） */
   ganttPastDays: number;
   /** 节假日（YYYY-MM-DD），甘特图整列置灰 */
@@ -25,8 +30,14 @@ export interface AppSettings {
 export const GANTT_PAST_DAYS_MIN = 1;
 export const GANTT_PAST_DAYS_MAX = 90;
 export const PREFIX_MAX_LENGTH = 12;
+export const SYSTEM_NAME_MAX_LENGTH = 60;
+export const DEFAULT_SYSTEM_NAME = 'IPS 智能排产系统';
+export const DEFAULT_LOGO_URL = '/images/sdlogo.svg';
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
+  systemName: DEFAULT_SYSTEM_NAME,
+  logoObjectId: null,
+  logoFileName: null,
   ganttPastDays: 10,
   holidayDates: [],
   factoryOrderNoPrefix: 'FO-',
@@ -66,8 +77,21 @@ function normalizeHolidays(value: unknown): string[] {
   return Array.from(new Set(value.filter(isYmd))).sort();
 }
 
+function normalizeSystemName(value: unknown): string {
+  const raw = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+  return raw ? raw.slice(0, SYSTEM_NAME_MAX_LENGTH) : DEFAULT_SYSTEM_NAME;
+}
+
+function normalizeOptionalText(value: unknown): string | null {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  return raw || null;
+}
+
 function normalize(raw: Partial<AppSettings> | null | undefined): AppSettings {
   return {
+    systemName: normalizeSystemName(raw?.systemName),
+    logoObjectId: normalizeOptionalText(raw?.logoObjectId),
+    logoFileName: normalizeOptionalText(raw?.logoFileName),
     ganttPastDays: clampPastDays(raw?.ganttPastDays),
     holidayDates: normalizeHolidays(raw?.holidayDates),
     factoryOrderNoPrefix: normalizePrefix(
@@ -83,6 +107,18 @@ function normalize(raw: Partial<AppSettings> | null | undefined): AppSettings {
       DEFAULT_APP_SETTINGS.workCardNoPrefix,
     ),
   };
+}
+
+/** 当前生效的 logo 访问地址（自定义走公开代理 /api/ips/branding/logo；否则默认静态图） */
+export function logoUrlOf(settings: AppSettings): string {
+  return settings.logoObjectId
+    ? `/api/ips/branding/logo?v=${encodeURIComponent(settings.logoObjectId)}`
+    : DEFAULT_LOGO_URL;
+}
+
+/** 对外返回的配置：附带计算字段 logoUrl（不落盘） */
+export function withBranding(settings: AppSettings): AppSettings & { logoUrl: string } {
+  return { ...settings, logoUrl: logoUrlOf(settings) };
 }
 
 export function getSettingsFilePath(): string {

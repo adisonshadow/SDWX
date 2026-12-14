@@ -11,6 +11,8 @@ import { useEffect } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Button, Card, Space, Spin, Typography } from 'antd';
 import { buildSsoLoginUrl, clearAuth, saveAuthReturnPath } from './auth';
+import { useBrandingStore } from '@/store/useBrandingStore';
+import { DEFAULT_LOGO_URL } from '@/services/appSettings';
 
 const { Title } = Typography;
 
@@ -21,6 +23,17 @@ export default function LoginPage() {
   const authError = searchParams.get('auth_error');
   const returnTo =
     (location.state as { from?: string } | null)?.from || searchParams.get('from') || '';
+  const systemName = useBrandingStore((s) => s.systemName);
+  const logoUrl = useBrandingStore((s) => s.logoUrl);
+  const loadBranding = useBrandingStore((s) => s.load);
+
+  useEffect(() => {
+    void loadBranding();
+  }, [loadBranding]);
+
+  useEffect(() => {
+    document.title = systemName;
+  }, [systemName]);
 
   const goLogin = async () => {
     clearAuth();
@@ -62,12 +75,19 @@ export default function LoginPage() {
         <Space orientation="vertical" size="large" style={{ width: '100%' }}>
           <div>
             <img
-              src="/images/sdlogo.svg"
-              alt="SD Logo"
+              src={logoUrl}
+              alt={systemName}
               style={{ display: 'block', width: 180, maxWidth: '100%', margin: '0 auto 16px' }}
+              onError={(event) => {
+                const img = event.currentTarget;
+                if (img.dataset.fallback !== '1') {
+                  img.dataset.fallback = '1';
+                  img.src = DEFAULT_LOGO_URL;
+                }
+              }}
             />
             <Title level={2} style={{ marginBottom: 14 }}>
-              柔性维修智能排产系统
+              {systemName}
             </Title>
             <Title level={4} type="secondary" style={{ marginBottom: 14 }}>
               {loggedOut ? '已退出登录（所有应用已一起退出）' : 'Intelligent Production Scheduling'}
