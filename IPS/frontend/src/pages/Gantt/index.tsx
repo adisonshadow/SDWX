@@ -40,7 +40,12 @@ import { getGanttOverview } from '@/services/gantt';
 import { runEngine, type EngineStatus } from '@/services/engine';
 import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
 import { message } from '@/utils/antdAppApis';
-import { DEFAULT_APP_SETTINGS, getAppSettings, type AppSettings } from '@/services/appSettings';
+import {
+  DEFAULT_APP_SETTINGS,
+  getAppSettings,
+  type AppSettings,
+  type WeekendWorkPeriod,
+} from '@/services/appSettings';
 import { useIpsWebSocket } from '@/hooks/useIpsWebSocket';
 import { WS_EVENTS } from '@fmms/shared/ips';
 import './index.scss';
@@ -98,6 +103,22 @@ interface GanttRow {
 }
 
 const slotKey = (day: Dayjs, half: HalfDay) => `${day.format('YYYY-MM-DD')}|${half}`;
+
+/** 某周六/周日是否落在「后续加班时段」内且对应星期被勾选（节假日由 isRestDay 优先判断） */
+function isWeekendWorkdayInPeriods(
+  ymd: string,
+  dow: number,
+  periods: WeekendWorkPeriod[],
+): boolean {
+  for (const period of periods) {
+    if (dow === 6 && !period.saturday) continue;
+    if (dow === 0 && !period.sunday) continue;
+    if (ymd < period.startDate) continue;
+    if (period.endDate && ymd > period.endDate) continue;
+    return true;
+  }
+  return false;
+}
 
 export default function GanttPage() {
   const navigate = useNavigate();
@@ -161,18 +182,28 @@ export default function GanttPage() {
   const halfWidth = HALF_WIDTH[density];
   const dayWidth = halfWidth * 2;
 
-  const holidaySet = useMemo(() => new Set(settings.holidayDates), [settings.holidayDates]);
+  const holidaySet = useMemo(
+    () => new Set(overview?.workCalendar.holidayDates ?? settings.holidayDates),
+    [overview?.workCalendar.holidayDates, settings.holidayDates],
+  );
   const includeSaturday = overview?.workCalendar.includeSaturday ?? false;
   const includeSunday = overview?.workCalendar.includeSunday ?? false;
+  const weekendWorkPeriods = overview?.workCalendar.weekendWorkPeriods ?? [];
 
   const isRestDay = useCallback(
     (day: Dayjs): boolean => {
+      const ymd = day.format('YYYY-MM-DD');
+      if (holidaySet.has(ymd)) return true;
       const dow = day.day();
-      if (dow === 6 && !includeSaturday) return true;
-      if (dow === 0 && !includeSunday) return true;
-      return holidaySet.has(day.format('YYYY-MM-DD'));
+      if (dow === 6 && !includeSaturday && !isWeekendWorkdayInPeriods(ymd, 6, weekendWorkPeriods)) {
+        return true;
+      }
+      if (dow === 0 && !includeSunday && !isWeekendWorkdayInPeriods(ymd, 0, weekendWorkPeriods)) {
+        return true;
+      }
+      return false;
     },
-    [includeSaturday, includeSunday, holidaySet],
+    [includeSaturday, includeSunday, holidaySet, weekendWorkPeriods],
   );
 
   const orderById = useMemo(

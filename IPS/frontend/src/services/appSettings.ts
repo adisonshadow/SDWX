@@ -6,6 +6,17 @@
  */
 import { request } from '@/utils/request';
 
+export interface WeekendWorkPeriod {
+  /** 开始日期 YYYY-MM-DD（含） */
+  startDate: string;
+  /** 结束日期 YYYY-MM-DD（含）；null 表示从开始日期起长期有效 */
+  endDate: string | null;
+  /** 时段内周六是否按工作日 */
+  saturday: boolean;
+  /** 时段内周日是否按工作日 */
+  sunday: boolean;
+}
+
 export interface AppSettings {
   /** 系统名称（顶部导航、登录页、浏览器标题） */
   systemName: string;
@@ -14,8 +25,11 @@ export interface AppSettings {
   logoFileName?: string | null;
   /** 当前生效 Logo 地址（服务端计算：自定义走 /api/ips/branding/logo，否则默认静态图） */
   logoUrl?: string;
-  ganttPastDays: number;
+  /** 节假日（不排产日期，YYYY-MM-DD） */
   holidayDates: string[];
+  /** 后续加班时段：时段内可把周六/周日按工作日处理（周六/周日独立，默认都不勾选） */
+  weekendWorkPeriods: WeekendWorkPeriod[];
+  ganttPastDays: number;
   factoryOrderNoPrefix: string;
   workshopOrderNoPrefix: string;
   workCardNoPrefix: string;
@@ -36,6 +50,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   logoUrl: DEFAULT_LOGO_URL,
   ganttPastDays: 10,
   holidayDates: [],
+  weekendWorkPeriods: [],
   factoryOrderNoPrefix: 'FO-',
   workshopOrderNoPrefix: 'WO-',
   workCardNoPrefix: 'WC-',

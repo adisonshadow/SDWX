@@ -9,6 +9,8 @@
  * - 计划时段以「日期 + 上午/下午」半日槽位表示；AM < PM。
  */
 
+import type { WeekendWorkPeriod } from './appSettings.js';
+
 export const WBS_EDITABLE_CARD_STATUSES = new Set([
   'PENDING_EFFECTIVE',
   'PENDING_ACCEPT',
@@ -136,9 +138,32 @@ export interface WorkCalendar {
   includeSaturday: boolean;
   includeSunday: boolean;
   holidayDates: Set<string>;
+  /** 后续加班时段：时段内勾选的周六/周日按工作日（节假日优先，仍休息） */
+  weekendWorkPeriods?: WeekendWorkPeriod[];
 }
 
-/** 日期是否为工作日（周六/周日按 ScheduleConfig 开关，节假日来自 AppSettings.holidayDates） */
+/** 判断某周六/周日是否落在「后续加班时段」内且该星期被勾选（节假日由调用方优先判断） */
+export function isWeekendWorkday(
+  ymd: string,
+  dow: number,
+  periods: WeekendWorkPeriod[] = [],
+): boolean {
+  for (const period of periods) {
+    if (dow === 6 && !period.saturday) continue;
+    if (dow === 0 && !period.sunday) continue;
+    if (ymd < period.startDate) continue;
+    if (period.endDate && ymd > period.endDate) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 日期是否为工作日：
+ * - 节假日（AppSettings.holidayDates）一律休息，优先于加班时段；
+ * - 周六/周日：ScheduleConfig 全局开关（includeSaturday/includeSunday），或落在「后续加班时段」且对应星期被勾选；
+ * - 周一至周五为工作日。
+ */
 export function isWorkingDate(ymd: string, cal: WorkCalendar): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
   if (cal.holidayDates.has(ymd)) return false;
@@ -146,8 +171,9 @@ export function isWorkingDate(ymd: string, cal: WorkCalendar): boolean {
   const date = new Date(y, m - 1, d);
   if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return false;
   const dow = date.getDay();
-  if (dow === 6 && !cal.includeSaturday) return false;
-  if (dow === 0 && !cal.includeSunday) return false;
+  const periods = cal.weekendWorkPeriods ?? [];
+  if (dow === 6 && !cal.includeSaturday && !isWeekendWorkday(ymd, 6, periods)) return false;
+  if (dow === 0 && !cal.includeSunday && !isWeekendWorkday(ymd, 0, periods)) return false;
   return true;
 }
 

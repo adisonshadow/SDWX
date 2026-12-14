@@ -3,11 +3,22 @@
  *
  * 存储：`IPS/backend/data/app-settings.json`（BFF 单实例本地文件，可用 IPS_SETTINGS_DIR 覆盖目录）。
  * 访问：`GET/PUT /api/ips/config/app-settings`。
- * 使用方：甘特图（回看天数/节假日）、令号投产（工卡编号前缀）、手工创建工厂令号（工厂令号前缀）。
+ * 使用方：甘特图（回看天数）、WBS/排产引擎（节假日 + 后续加班时段）、令号投产（工卡编号前缀）、手工创建工厂令号（工厂令号前缀）。
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+export interface WeekendWorkPeriod {
+  /** 开始日期 YYYY-MM-DD（含） */
+  startDate: string;
+  /** 结束日期 YYYY-MM-DD（含）；null 表示从开始日期起长期有效 */
+  endDate: string | null;
+  /** 时段内周六是否按工作日 */
+  saturday: boolean;
+  /** 时段内周日是否按工作日 */
+  sunday: boolean;
+}
 
 export interface AppSettings {
   /** 系统名称（顶部导航、登录页、浏览器标题） */
@@ -15,10 +26,15 @@ export interface AppSettings {
   /** 自定义 Logo 的 EADAF 对象存储 objectId；为空使用默认 /images/sdlogo.svg */
   logoObjectId: string | null;
   logoFileName: string | null;
+  /** 节假日（不排产日期，YYYY-MM-DD） */
+  holidayDates: string[];
+  /**
+   * 后续加班时段：时段内可把周六/周日按工作日处理（厂内临时加班）。
+   * 周六、周日独立开关；endDate 为 null 表示从 startDate 起长期有效；节假日优先（仍休息）。
+   */
+  weekendWorkPeriods: WeekendWorkPeriod[];
   /** 甘特图默认回看天数（今天往前推） */
   ganttPastDays: number;
-  /** 节假日（YYYY-MM-DD），甘特图整列置灰 */
-  holidayDates: string[];
   /** 工厂令号前缀，如 FO- */
   factoryOrderNoPrefix: string;
   /** 车间令号前缀，如 WO- */
@@ -40,6 +56,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   logoFileName: null,
   ganttPastDays: 10,
   holidayDates: [],
+  weekendWorkPeriods: [],
   factoryOrderNoPrefix: 'FO-',
   workshopOrderNoPrefix: 'WO-',
   workCardNoPrefix: 'WC-',
@@ -77,6 +94,25 @@ function normalizeHolidays(value: unknown): string[] {
   return Array.from(new Set(value.filter(isYmd))).sort();
 }
 
+function normalizeWeekendWorkPeriods(value: unknown): WeekendWorkPeriod[] {
+  if (!Array.isArray(value)) return [];
+  const out: WeekendWorkPeriod[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Record<string, unknown>;
+    const startDate = typeof item.startDate === 'string' ? item.startDate.trim() : '';
+    const endRaw = typeof item.endDate === 'string' ? item.endDate.trim() : '';
+    const endDate = endRaw || null;
+    const saturday = item.saturday === true;
+    const sunday = item.sunday === true;
+    if (!isYmd(startDate)) continue;
+    if (endDate && (!isYmd(endDate) || endDate < startDate)) continue;
+    if (!saturday && !sunday) continue;
+    out.push({ startDate, endDate, saturday, sunday });
+  }
+  return out.sort((a, b) => a.startDate.localeCompare(b.startDate));
+}
+
 function normalizeSystemName(value: unknown): string {
   const raw = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
   return raw ? raw.slice(0, SYSTEM_NAME_MAX_LENGTH) : DEFAULT_SYSTEM_NAME;
@@ -94,6 +130,7 @@ function normalize(raw: Partial<AppSettings> | null | undefined): AppSettings {
     logoFileName: normalizeOptionalText(raw?.logoFileName),
     ganttPastDays: clampPastDays(raw?.ganttPastDays),
     holidayDates: normalizeHolidays(raw?.holidayDates),
+    weekendWorkPeriods: normalizeWeekendWorkPeriods(raw?.weekendWorkPeriods),
     factoryOrderNoPrefix: normalizePrefix(
       raw?.factoryOrderNoPrefix,
       DEFAULT_APP_SETTINGS.factoryOrderNoPrefix,

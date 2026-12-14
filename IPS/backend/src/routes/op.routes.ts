@@ -28,6 +28,7 @@ import {
   addWorkingDays,
   compareSlot,
   isWorkingSlot,
+  isWeekendWorkday,
   maxSlot,
   nextSlotAfter,
   nextWorkingSlotAfter,
@@ -977,7 +978,7 @@ async function loadWbsContext(orderId: string, opts: { strict?: boolean } = {}):
   };
 }
 
-/** 加载 WBS 工作历（周末按 ScheduleConfig；节假日按 AppSettings.holidayDates） */
+/** 加载 WBS 工作历（周末按 ScheduleConfig + AppSettings 后续加班时段；节假日按 AppSettings.holidayDates） */
 async function loadWbsCalendar(): Promise<WorkCalendar> {
   const [cfg, settings] = await Promise.all([
     repo.scheduleConfigRepo.getDefault().catch(() => null),
@@ -987,6 +988,7 @@ async function loadWbsCalendar(): Promise<WorkCalendar> {
     includeSaturday: !!cfg?.includeSaturday,
     includeSunday: !!cfg?.includeSunday,
     holidayDates: new Set(settings.holidayDates ?? []),
+    weekendWorkPeriods: settings.weekendWorkPeriods ?? [],
   };
 }
 
@@ -2599,8 +2601,11 @@ opRouter.post('/engine/run', async (req, res) => {
     const config = await repo.scheduleConfigRepo.getDefault();
     const includeSaturday = !!config?.includeSaturday;
     const includeSunday = !!config?.includeSunday;
-    // 节假日（AppSettings.holidayDates）与周末一起作为非工作日，排产槽位跳过
-    const holidaySet = new Set(getAppSettings().holidayDates ?? []);
+    // 节假日（AppSettings.holidayDates）与周末一起作为非工作日，排产槽位跳过；
+    // 后续加班时段（AppSettings.weekendWorkPeriods）内勾选的周六/周日按工作日处理，节假日优先。
+    const engineSettings = getAppSettings();
+    const holidaySet = new Set(engineSettings.holidayDates ?? []);
+    const weekendWorkPeriods = engineSettings.weekendWorkPeriods ?? [];
     const preferMedian = config?.preferHistoricalMedian !== false;
     let horizonDays = Math.max(7, Math.min(30, Number(config?.effectiveLookaheadSlots ?? 4) * 3));
 
@@ -2725,9 +2730,10 @@ opRouter.post('/engine/run', async (req, res) => {
       const date = new Date(base);
       date.setDate(date.getDate() + offset);
       const dow = date.getDay();
-      if (dow === 6 && !includeSaturday) continue;
-      if (dow === 0 && !includeSunday) continue;
-      if (holidaySet.has(localYmd(date))) continue;
+      const ymd = localYmd(date);
+      if (holidaySet.has(ymd)) continue;
+      if (dow === 6 && !includeSaturday && !isWeekendWorkday(ymd, 6, weekendWorkPeriods)) continue;
+      if (dow === 0 && !includeSunday && !isWeekendWorkday(ymd, 0, weekendWorkPeriods)) continue;
       slotDays.push({ date, half: 'AM' }, { date, half: 'PM' });
     }
 
@@ -3083,6 +3089,7 @@ opRouter.get('/gantt/overview', async (req, res) => {
   try {
     const rawPastDays = Number.parseInt(String(req.query.pastDays ?? '10'), 10);
     const pastDays = Math.min(90, Math.max(1, Number.isFinite(rawPastDays) ? rawPastDays : 10));
+    const ganttSettings = getAppSettings();
 
     const [orderRes, cardRes, taskRes, productRes, wsRes, scheduleConfig, planSlotsRes] = await Promise.all([
       eadafClient.findAll<Record<string, unknown>>(EADAF_ROUTES.workshopOrder),
@@ -3262,6 +3269,8 @@ opRouter.get('/gantt/overview', async (req, res) => {
       workCalendar: {
         includeSaturday: Boolean(scheduleConfig?.includeSaturday),
         includeSunday: Boolean(scheduleConfig?.includeSunday),
+        holidayDates: ganttSettings.holidayDates ?? [],
+        weekendWorkPeriods: ganttSettings.weekendWorkPeriods ?? [],
       },
       orders,
       cards,

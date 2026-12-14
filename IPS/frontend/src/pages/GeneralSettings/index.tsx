@@ -7,8 +7,25 @@
 import { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
 import { PageContainer } from '@ant-design/pro-components';
-import { Button, Card, Input, InputNumber, Select, Space, Spin, Typography, Upload } from 'antd';
-import { DeleteOutlined, SaveOutlined, UndoOutlined, UploadOutlined } from '@ant-design/icons';
+import {
+  Button,
+  Card,
+  Checkbox,
+  DatePicker,
+  Input,
+  InputNumber,
+  Space,
+  Spin,
+  Typography,
+  Upload,
+} from 'antd';
+import {
+  DeleteOutlined,
+  PlusOutlined,
+  SaveOutlined,
+  UndoOutlined,
+  UploadOutlined,
+} from '@ant-design/icons';
 import TitleWithHelp from '@/components/TitleWithHelp';
 import { message } from '@/utils/antdAppApis';
 import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
@@ -27,6 +44,7 @@ import {
   saveAppSettings,
   uploadSystemLogo,
   type AppSettings,
+  type WeekendWorkPeriod,
 } from '@/services/appSettings';
 import { useBrandingStore } from '@/store/useBrandingStore';
 
@@ -67,6 +85,14 @@ export default function GeneralSettingsPage() {
         let server = isApiSuccess(res)
           ? getApiData<AppSettings>(res) ?? DEFAULT_APP_SETTINGS
           : DEFAULT_APP_SETTINGS;
+        server = {
+          ...DEFAULT_APP_SETTINGS,
+          ...server,
+          holidayDates: Array.isArray(server.holidayDates) ? server.holidayDates : [],
+          weekendWorkPeriods: Array.isArray(server.weekendWorkPeriods)
+            ? server.weekendWorkPeriods
+            : [],
+        };
 
         const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
         if (legacyRaw) {
@@ -124,9 +150,32 @@ export default function GeneralSettingsPage() {
       message.warning('系统名称不能为空');
       return;
     }
+    // 过滤完全空白的新增行；校验每个加班时段
+    const periods = settings.weekendWorkPeriods.filter(
+      (period) => period.startDate || period.endDate || period.saturday || period.sunday,
+    );
+    for (let i = 0; i < periods.length; i += 1) {
+      const period = periods[i];
+      if (!period.startDate) {
+        message.warning(`第 ${i + 1} 个加班时段请选择开始日期`);
+        return;
+      }
+      if (period.endDate && period.endDate < period.startDate) {
+        message.warning(`第 ${i + 1} 个加班时段结束日期不能早于开始日期`);
+        return;
+      }
+      if (!period.saturday && !period.sunday) {
+        message.warning(`第 ${i + 1} 个加班时段请至少勾选周六或周日`);
+        return;
+      }
+    }
     setSaving(true);
     try {
-      const res = await saveAppSettings(settings);
+      const res = await saveAppSettings({
+        ...settings,
+        holidayDates: Array.from(new Set(settings.holidayDates.filter(isYmd))).sort(),
+        weekendWorkPeriods: periods,
+      });
       if (!isApiSuccess(res)) {
         message.error('保存失败，请确认后端服务可用');
         return;
@@ -204,6 +253,32 @@ export default function GeneralSettingsPage() {
     } finally {
       setLogoBusy(false);
     }
+  };
+
+  const updatePeriod = (index: number, patch: Partial<WeekendWorkPeriod>) => {
+    setSettings((prev) => ({
+      ...prev,
+      weekendWorkPeriods: prev.weekendWorkPeriods.map((period, i) =>
+        i === index ? { ...period, ...patch } : period,
+      ),
+    }));
+  };
+
+  const addPeriod = () => {
+    setSettings((prev) => ({
+      ...prev,
+      weekendWorkPeriods: [
+        ...prev.weekendWorkPeriods,
+        { startDate: '', endDate: null, saturday: false, sunday: false },
+      ],
+    }));
+  };
+
+  const removePeriod = (index: number) => {
+    setSettings((prev) => ({
+      ...prev,
+      weekendWorkPeriods: prev.weekendWorkPeriods.filter((_, i) => i !== index),
+    }));
   };
 
   const factoryPrefix = normalizePrefix(
@@ -328,8 +403,137 @@ export default function GeneralSettingsPage() {
           <Card
             title={
               <TitleWithHelp
+                title="假期与加班设置"
+                help="这里维护不排产的节假日，以及厂内临时加班时段（时段内可把周六/周日按工作日处理）。设置会影响甘特图置灰、单台计划 WBS 排期/顺延与排产引擎跳日；改完请点「保存」。"
+              />
+            }
+            extra={
+              <Space>
+                <Button icon={<UndoOutlined />} loading={saving} onClick={() => void reset()}>
+                  恢复默认
+                </Button>
+                <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={() => void save()}>
+                  保存
+                </Button>
+              </Space>
+            }
+          >
+            <div>
+              <div style={{ marginBottom: 8 }}>节假日（不排产日期）</div>
+              <Space size={12} align="center" wrap>
+                <DatePicker
+                  multiple
+                  allowClear
+                  value={settings.holidayDates.map((date) => dayjs(date))}
+                  onChange={(dates) => {
+                    const list = (dates ?? []).map((date) => date.format('YYYY-MM-DD'));
+                    setSettings((prev) => ({
+                      ...prev,
+                      holidayDates: Array.from(new Set(list)).sort(),
+                    }));
+                  }}
+                  placeholder="选择节假日（可多选，如国庆/春节放假）"
+                  style={{ minWidth: 360, maxWidth: 720 }}
+                />
+                <Text type="secondary">
+                  共 {settings.holidayDates.length} 天；节假日一律不排产（优先于加班时段），甘特图整列置灰
+                </Text>
+              </Space>
+            </div>
+
+            <div style={{ marginTop: 20 }}>
+              <div style={{ marginBottom: 4 }}>后续加班时段（周六、周日按工作日）</div>
+              <Text type="secondary">
+                用于厂内临时加班：仅所选时段内、且勾选的周六/周日按工作日处理；周六、周日独立生效，默认都不勾选。结束日期留空表示从开始日期起长期生效；落在节假日的日期仍休息。
+              </Text>
+              <div style={{ marginTop: 10 }}>
+                {settings.weekendWorkPeriods.length === 0 ? (
+                  <Text type="secondary">
+                    未设置加班时段（默认周六、周日均为休息日，与排产规则配置的全局开关一致）。
+                  </Text>
+                ) : (
+                  settings.weekendWorkPeriods.map((period, index) => (
+                    <div
+                      key={index}
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 10,
+                        alignItems: 'center',
+                        marginBottom: 8,
+                      }}
+                    >
+                      <span style={{ width: 72, display: 'inline-block', color: 'rgba(0,0,0,0.65)' }}>
+                        时段 {index + 1}
+                      </span>
+                      <DatePicker
+                        value={period.startDate ? dayjs(period.startDate) : null}
+                        onChange={(date) =>
+                          updatePeriod(index, {
+                            startDate: date ? date.format('YYYY-MM-DD') : '',
+                          })
+                        }
+                        format="YYYY-MM-DD"
+                        placeholder="开始日期"
+                        style={{ width: 160 }}
+                      />
+                      <span style={{ color: 'rgba(0,0,0,0.45)' }}>至</span>
+                      <DatePicker
+                        value={period.endDate ? dayjs(period.endDate) : null}
+                        onChange={(date) =>
+                          updatePeriod(index, {
+                            endDate: date ? date.format('YYYY-MM-DD') : null,
+                          })
+                        }
+                        format="YYYY-MM-DD"
+                        placeholder="结束日期（可留空=长期）"
+                        style={{ width: 190 }}
+                      />
+                      <Checkbox
+                        checked={period.saturday}
+                        onChange={(event) =>
+                          updatePeriod(index, { saturday: event.target.checked })
+                        }
+                      >
+                        周六按工作日
+                      </Checkbox>
+                      <Checkbox
+                        checked={period.sunday}
+                        onChange={(event) =>
+                          updatePeriod(index, { sunday: event.target.checked })
+                        }
+                      >
+                        周日按工作日
+                      </Checkbox>
+                      <Button
+                        size="small"
+                        type="text"
+                        danger
+                        icon={<DeleteOutlined />}
+                        onClick={() => removePeriod(index)}
+                      >
+                        删除
+                      </Button>
+                    </div>
+                  ))
+                )}
+                <Button icon={<PlusOutlined />} onClick={addPeriod} style={{ marginTop: 4 }}>
+                  添加加班时段
+                </Button>
+              </div>
+              <div style={{ marginTop: 10 }}>
+                <Text type="secondary">
+                  生效规则：节假日一律休息（优先）；周六/周日若命中全局排产规则开关（排产规则配置的「包含周六/包含周日」）或命中这里的加班时段，则按工作日处理；其余周末仍为休息日。保存后甘特图按新日历重新加载，WBS 顺延与排产引擎下次运行生效。
+                </Text>
+              </div>
+            </div>
+          </Card>
+
+          <Card
+            title={
+              <TitleWithHelp
                 title="甘特图"
-                help="排产甘特图默认从今天往前回看的天数。历史窗口内会显示已完成/已取消的令号与工卡；今天之后的已排产数据始终显示。"
+                help="排产甘特图默认从今天往前回看的天数。历史窗口内会显示已完成/已取消的令号与工卡；今天之后的已排产数据始终显示。休息日由「假期与加班设置」与排产规则配置共同决定。"
               />
             }
             extra={
@@ -364,36 +568,9 @@ export default function GeneralSettingsPage() {
                 {GANTT_PAST_DAYS_MAX} 天
               </Text>
             </Space>
-            <div style={{ marginTop: 18 }}>
-              <Space size={12} align="center" wrap>
-                <span>节假日</span>
-                <Select
-                  mode="tags"
-                  allowClear
-                  style={{ minWidth: 420, maxWidth: 720 }}
-                  placeholder="输入 YYYY-MM-DD 后回车，如 2026-10-01"
-                  tokenSeparators={[',', ' ', '，']}
-                  value={settings.holidayDates}
-                  options={settings.holidayDates.map((date) => ({ value: date, label: date }))}
-                  onChange={(values: string[]) => {
-                    const invalid = values.filter((value) => !isYmd(value));
-                    if (invalid.length) {
-                      message.warning(`日期格式应为 YYYY-MM-DD，已忽略：${invalid.join('、')}`);
-                    }
-                    setSettings((prev) => ({
-                      ...prev,
-                      holidayDates: values.filter(isYmd),
-                    }));
-                  }}
-                />
-                <Text type="secondary">
-                  共 {settings.holidayDates.length} 天；节假日整列置灰，仅甘特图展示用
-                </Text>
-              </Space>
-            </div>
             <div style={{ marginTop: 12 }}>
               <Text type="secondary">
-                甘特图从「今天 − 回看天数」开始画时间轴；今天列红色标记，周六/周日按排产规则置灰，这里维护的节假日也整列置灰。
+                甘特图从「今天 − 回看天数」开始画时间轴；今天列红色标记，休息日（周末/节假日/加班时段覆盖）整列置灰；节假日与加班时段在「假期与加班设置」维护。
               </Text>
             </div>
           </Card>

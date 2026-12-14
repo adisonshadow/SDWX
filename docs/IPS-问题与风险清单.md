@@ -1155,3 +1155,34 @@ pnpm exec tsx src/scripts/cleanup-legacy-demo.ts        # 仅剩 7 条 id=null
   - 令号下拉仅 3 个未完工令号（LG-NLG-20261102 / LG-LH-20261101 / GAN-DEMO-001），已完成/取消令号已过滤。
 - 静态检查：`@ips/frontend` typecheck + build 通过；`qa:regression`（含 F1 非例行分支、F2 负向、F3 非例行 WBS）与 `demo:verify` 通过（接口/数据行为未改）。
 - 说明：本轮未在浏览器真正提交插单（避免新增演示数据）；提交体字段与旧页面完全一致（workshopOrderId/operationInstanceId/workstationId/priority/pipelineOrder/operationName/standardHours/remark）。
+
+---
+
+## 二十七、假期设置独立入口 + 新增「后续加班时段」（周六/周日分开，2026-12-15）
+
+### 27.1 用户问题与调整
+
+- **用户反馈**：「假期设置在哪里设置的？我没有找到」——原界面把「节假日」放在 `基础配置 → 通用设置 → 甘特图` 卡片里（在「回看天数」下方），且提示写的是「仅甘特图展示用」，确实不易发现。
+- **调整**：
+  - 在 `通用设置` 新增独立卡片 **「假期与加班设置」**（位于「品牌与系统名称」之后、「甘特图」之前），把「节假日（不排产日期）」从甘特图卡片移入该卡片并改名明确标注；
+  - 节假日输入由「输入 YYYY-MM-DD 回车」的 tags 框改为 **DatePicker 多选**（直接点日历选日期，可清除），显示已选天数；修正原提示为准确口径：**节假日影响甘特图置灰、单台计划 WBS 排期/顺延、排产引擎跳日**；
+  - 修正甘特图卡片说明与帮助文案（不再声称节假日只在甘特图展示）。
+- **新增「后续加班时段（周六、周日按工作日）」**：
+  - 存储在 `AppSettings.weekendWorkPeriods`（`IPS/backend/data/app-settings.json`，默认 `[]`）：每段 `{ startDate, endDate|null, saturday, sunday }`；
+  - 每段可设 `开始日期 ~ 结束日期` 与 **两个独立复选框「周六按工作日」「周日按工作日」**，**默认都不勾选**；`结束日期` 可留空 = 从开始日期起长期有效；支持添加多段（最多 20 段）；
+  - 校验：开始日期合法；结束日期若填须合法且 ≥ 开始日期；每段至少勾选周六或周日（UI 与 BFF 双重校验，BFF 返回 400 明确提示）；
+  - **生效规则**：节假日一律休息（优先于加班时段）；周六/周日若命中全局排产规则开关（排产规则配置「包含周六/包含周日」）或命中加班时段且对应星期被勾选，则按工作日；其余周末仍休息；加班时段之外不受影响；
+  - **联动范围**：`lib/wbsRules.ts`（`WorkCalendar` + 新增 `isWeekendWorkday`；`isWorkingDate` 统一口径）→ 单台计划 WBS 的 `/plan`、`/hours`、`/postpone`、非例行起始槽位；`op.routes.ts` 排产引擎 `slotDays`；`/gantt/overview` 的 `workCalendar` 返回 `holidayDates` 与 `weekendWorkPeriods`，甘特图按同一规则置灰（前端 `isRestDay` 同步）；
+  - 「排产规则配置」的「包含周六/包含周日」保留为**全局长期开关**，帮助文案注明临时加班请用通用设置的加班时段；保存设置后甘特重新加载即生效，WBS/引擎下次运算生效。
+
+### 27.2 验证
+
+- **纯函数单测**（`wbsRules.isWorkingDate`）：时段 `2026-12-19~2026-12-20` 仅勾周六 → 12-19（六）工作日=true、12-20（日）=false、12-26（六）=false；仅勾周日 → 12-20=true、12-19=false；12-19 加入节假日 → false（节假日优先）；`endDate=null` → 12-26=true；全局 `includeSaturday=true` 时 12-19=true、12-20=false；全部通过。
+- **接口**：`PUT /config/app-settings` 非法输入均 400（结束早于开始「第 1 个加班时段结束日期不能早于开始日期」、未勾选「至少勾选周六或周日」、日期格式错误）；合法设置后 `GET` 与 `/gantt/overview.workCalendar` 均返回 `holidayDates` 与 `weekendWorkPeriods`；测试后已恢复默认（`[]`/`[]`）。
+- **浏览器实测**（Edge headless + CDP）：通用设置页显示「假期与加班设置」卡片，节假日多选 `2026-12-18`，加班时段 `2026-12-19~2026-12-20` 仅勾「周六按工作日」、「周日按工作日」未勾；甘特图 12-18（周五，节假日）置灰、**12-19（周六）正常显示为工作日**、12-20（周日）置灰。截图见 `docs/assets/通用设置-假期与加班-IPS.png`、`docs/assets/甘特图-加班时段-IPS.png`；测试配置已恢复默认，页面无异常。
+- 静态检查：`@ips/backend`、`@ips/frontend` typecheck + frontend build 通过；`qa:regression` 38/38、`demo:verify` PASS（见回归备注）。
+
+### 27.3 说明
+
+- 假期与加班时段是 **IPS BFF 本地全局配置**（`app-settings.json`，不随仓库提交；`IPS_SETTINGS_DIR` 可改目录），不写入 EADAF 实体模型，无需改模型/服务接口；多实例部署需共享该配置文件或后续迁移到平台配置（沿用现有通用设置约束）。
+- 历史 `holidayDates` 原已用于 WBS 工作历与排产引擎（非仅甘特），本次仅修正文案并把入口显性化，不改历史数据。

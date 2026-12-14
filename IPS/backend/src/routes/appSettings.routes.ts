@@ -24,6 +24,7 @@ import {
   loadAppSettings,
   resetAppSettings,
   saveAppSettings,
+  type WeekendWorkPeriod,
 } from '../lib/appSettings.js';
 import { eadafClient } from '../eadaf/EADAFClient.js';
 
@@ -34,6 +35,17 @@ const UpdateSchema = z.object({
   systemName: z.string().max(SYSTEM_NAME_MAX_LENGTH * 2).optional(),
   ganttPastDays: z.number().int().min(GANTT_PAST_DAYS_MIN).max(GANTT_PAST_DAYS_MAX).optional(),
   holidayDates: z.array(z.string()).optional(),
+  weekendWorkPeriods: z
+    .array(
+      z.object({
+        startDate: z.string(),
+        endDate: z.string().nullable().optional(),
+        saturday: z.boolean(),
+        sunday: z.boolean(),
+      }),
+    )
+    .max(20)
+    .optional(),
   factoryOrderNoPrefix: z.string().max(32).optional(),
   workshopOrderNoPrefix: z.string().max(32).optional(),
   workCardNoPrefix: z.string().max(32).optional(),
@@ -62,6 +74,34 @@ appSettingsRouter.put('/config/app-settings', (req, res) => {
     if (body.holidayDates && body.holidayDates.some((value) => !isYmd(value))) {
       return fail(res, 400, '节假日日期格式应为 YYYY-MM-DD', null);
     }
+    let normalizedPeriods: WeekendWorkPeriod[] | undefined;
+    if (body.weekendWorkPeriods !== undefined) {
+      const periods: WeekendWorkPeriod[] = [];
+      for (let i = 0; i < body.weekendWorkPeriods.length; i += 1) {
+        const period = body.weekendWorkPeriods[i];
+        const start = String(period.startDate ?? '').trim();
+        const end = period.endDate ? String(period.endDate).trim() : '';
+        if (!isYmd(start)) {
+          return fail(res, 400, `第 ${i + 1} 个加班时段开始日期格式应为 YYYY-MM-DD`, null);
+        }
+        if (end && !isYmd(end)) {
+          return fail(res, 400, `第 ${i + 1} 个加班时段结束日期格式应为 YYYY-MM-DD`, null);
+        }
+        if (end && end < start) {
+          return fail(res, 400, `第 ${i + 1} 个加班时段结束日期不能早于开始日期`, null);
+        }
+        if (!period.saturday && !period.sunday) {
+          return fail(res, 400, `第 ${i + 1} 个加班时段至少勾选周六或周日`, null);
+        }
+        periods.push({
+          startDate: start,
+          endDate: end || null,
+          saturday: Boolean(period.saturday),
+          sunday: Boolean(period.sunday),
+        });
+      }
+      normalizedPeriods = periods;
+    }
     if (body.systemName !== undefined) {
       const trimmed = body.systemName.trim();
       if (!trimmed) return fail(res, 400, '系统名称不能为空', null);
@@ -70,7 +110,16 @@ appSettingsRouter.put('/config/app-settings', (req, res) => {
       }
       body.systemName = trimmed;
     }
-    return ok(res, withBranding(saveAppSettings(body)));
+    const { weekendWorkPeriods: _rawPeriods, ...restBody } = body;
+    return ok(
+      res,
+      withBranding(
+        saveAppSettings({
+          ...restBody,
+          ...(normalizedPeriods !== undefined ? { weekendWorkPeriods: normalizedPeriods } : {}),
+        }),
+      ),
+    );
   } catch (e) {
     return handleError(res, e);
   }

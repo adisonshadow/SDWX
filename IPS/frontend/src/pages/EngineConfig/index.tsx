@@ -258,13 +258,17 @@ export default function EngineConfigPage() {
           >
             <Row gutter={24}>
               <Col xs={24} md={8}>
-                <ProFormSwitch name="includeSaturday" label="包含周六" />
+                <ProFormSwitch
+                  name="includeSaturday"
+                  label="包含周六"
+                  extra="全局长期生效；临时加班时段到「基础配置 → 通用设置 → 假期与加班设置」维护"
+                />
               </Col>
               <Col xs={24} md={8}>
                 <ProFormSwitch
                   name="includeSunday"
                   label="包含周日"
-                  extra="默认关闭"
+                  extra="全局长期生效，默认关闭；临时加班请用通用设置里的后续加班时段"
                 />
               </Col>
               <Col xs={24} md={8}>

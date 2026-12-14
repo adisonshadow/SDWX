@@ -2,6 +2,7 @@
  * 排产可视化接口 → /api/ips/gantt*
  */
 import { request } from '@/utils/request';
+import type { WeekendWorkPeriod } from '@/services/appSettings';
 
 export interface GanttOrderRow {
   id: string;
@@ -57,7 +58,12 @@ export interface GanttOverview {
   pastDays: number;
   windowStart: string;
   windowEnd: string;
-  workCalendar: { includeSaturday: boolean; includeSunday: boolean };
+  workCalendar: {
+    includeSaturday: boolean;
+    includeSunday: boolean;
+    holidayDates: string[];
+    weekendWorkPeriods: WeekendWorkPeriod[];
+  };
   orders: GanttOrderRow[];
   cards: GanttCardRow[];
   edges: GanttEdgeRow[];
