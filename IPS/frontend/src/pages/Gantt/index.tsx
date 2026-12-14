@@ -17,7 +17,9 @@ import {
   Button,
   Card,
   Checkbox,
+  Drawer,
   Empty,
+  List,
   Segmented,
   Select,
   Space,
@@ -31,10 +33,13 @@ import {
   ReloadOutlined,
   ScheduleOutlined,
   SettingOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons';
 import type { GanttCardRow, GanttOverview } from '@/services/gantt';
 import { getGanttOverview } from '@/services/gantt';
+import { runEngine, type EngineStatus } from '@/services/engine';
 import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
+import { message } from '@/utils/antdAppApis';
 import { DEFAULT_APP_SETTINGS, getAppSettings, type AppSettings } from '@/services/appSettings';
 import { useIpsWebSocket } from '@/hooks/useIpsWebSocket';
 import { WS_EVENTS } from '@fmms/shared/ips';
@@ -106,6 +111,9 @@ export default function GanttPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [onlyUnfinished, setOnlyUnfinished] = useState(false);
   const [showDag, setShowDag] = useState(false);
+  const [unscheduledOpen, setUnscheduledOpen] = useState(false);
+  const [schedulingId, setSchedulingId] = useState<string | null>(null);
+  const [schedulingAll, setSchedulingAll] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   // 通用设置改为服务端配置：进入页面加载一次，切回本标签页时再刷新
@@ -327,7 +335,57 @@ export default function GanttPage() {
     }));
 
   const unscheduledCount = overview?.unscheduled.count ?? 0;
+  const unscheduledOrders = overview?.unscheduled.orders ?? [];
   const rangeLabel = `${days[0]?.format('YYYY-MM-DD') ?? ''} ~ ${days[days.length - 1]?.format('YYYY-MM-DD') ?? ''}`;
+
+  /** 直接在甘特页触发单个令号排产（不必跳转引擎监控） */
+  const scheduleOne = async (order: { id: string; no: string }) => {
+    setSchedulingId(order.id);
+    try {
+      const res = await runEngine(order.id);
+      if (!isApiSuccess(res)) {
+        message.error(getApiErrorMessage(res, '排产失败'));
+        return;
+      }
+      const data = getApiData<EngineStatus>(res);
+      const effected = data?.effected ?? 0;
+      const total = data?.total ?? 0;
+      if (effected > 0) {
+        message.success(`令号 ${order.no} 排产完成：生效 ${effected}/${total} 张`);
+      } else {
+        message.warning(
+          `令号 ${order.no} 没有可排的待生效工卡（生效 0/${total}）：请先确认工卡已生效，或到「单台计划(WBS)」检查计划时段`,
+        );
+      }
+      await load();
+    } catch (e) {
+      message.error((e as Error)?.message || '排产失败');
+    } finally {
+      setSchedulingId(null);
+    }
+  };
+
+  /** 全量重算（等价于引擎监控页的「手动触发全量重算」） */
+  const scheduleAll = async () => {
+    setSchedulingAll(true);
+    try {
+      const res = await runEngine();
+      if (!isApiSuccess(res)) {
+        message.error(getApiErrorMessage(res, '排产失败'));
+        return;
+      }
+      const data = getApiData<EngineStatus>(res);
+      const effected = data?.effected ?? 0;
+      const total = data?.total ?? 0;
+      if (effected > 0) message.success(`全量重算完成：生效 ${effected}/${total} 张`);
+      else message.warning(`没有可排的待生效工卡（生效 0/${total}）：请先确认工卡已生效或到单台计划检查`);
+      await load();
+    } catch (e) {
+      message.error((e as Error)?.message || '排产失败');
+    } finally {
+      setSchedulingAll(false);
+    }
+  };
 
   const renderCells = (row: GanttRow | null, isOrderRow: boolean) => {
     const slotSet = row ? new Set(row.slotKeys) : null;
@@ -418,8 +476,8 @@ export default function GanttPage() {
             <Button
               danger={unscheduledCount > 0}
               icon={<ScheduleOutlined />}
-              title="未排产：未完成/未取消、且仍有待生效或未排期工卡的令号；点击去排产引擎"
-              onClick={() => navigate('/engine/monitor')}
+              title="未排产：未完成/未取消、且仍有待生效或未排期工卡的令号；点击查看列表并可直接触发排产"
+              onClick={() => setUnscheduledOpen(true)}
             >
               未排产令号 {unscheduledCount}
             </Button>
@@ -503,11 +561,11 @@ export default function GanttPage() {
               description={
                 onlyUnfinished
                   ? `窗口（${rangeLabel}）内没有未完成的已排产工卡；可取消勾选查看全部`
-                  : `窗口（${rangeLabel}）内没有已排产工卡，可先去排产引擎处理未排产令号`
+                  : `窗口（${rangeLabel}）内没有已排产工卡，可打开未排产令号直接触发排产`
               }
             >
-              <Button type="primary" icon={<ScheduleOutlined />} onClick={() => navigate('/engine/monitor')}>
-                去排产引擎
+              <Button type="primary" icon={<ScheduleOutlined />} onClick={() => setUnscheduledOpen(true)}>
+                处理未排产令号
               </Button>
             </Empty>
           ) : (
@@ -603,6 +661,136 @@ export default function GanttPage() {
           )}
         </Space>
       </Card>
+
+      <Drawer
+        title={`未排产令号（${unscheduledCount}）`}
+        open={unscheduledOpen}
+        onClose={() => setUnscheduledOpen(false)}
+        width={780}
+        extra={
+          <Space>
+            <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
+              刷新
+            </Button>
+            <Button
+              type="primary"
+              icon={<ThunderboltOutlined />}
+              loading={schedulingAll}
+              disabled={schedulingAll || schedulingId !== null || unscheduledOrders.length === 0}
+              onClick={() => void scheduleAll()}
+            >
+              全部重算
+            </Button>
+          </Space>
+        }
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="可直接在这里触发排产，不需要跳转引擎监控"
+          description="未排产 = 未完工/未取消、且仍有待生效（PENDING_EFFECTIVE）或未排期工卡的令号。「立即排产」只重算该令号的待生效工卡；若显示生效 0 张，说明没有待生效工卡可排，请到「单台计划(WBS)」或「游离工卡池」处理工卡状态/计划时段。"
+        />
+        {unscheduledOrders.length === 0 ? (
+          <Empty description="当前没有未排产令号（窗口内已排产或令号已完工）" />
+        ) : (
+          <List
+            dataSource={unscheduledOrders}
+            renderItem={(order) => (
+              <List.Item
+                actions={[
+                  <Button
+                    key="run"
+                    type="primary"
+                    size="small"
+                    icon={<ThunderboltOutlined />}
+                    loading={schedulingId === order.id}
+                    disabled={schedulingAll || (schedulingId !== null && schedulingId !== order.id)}
+                    onClick={() => void scheduleOne(order)}
+                  >
+                    立即排产
+                  </Button>,
+                  <Button
+                    key="wbs"
+                    size="small"
+                    onClick={() => {
+                      setUnscheduledOpen(false);
+                      navigate(`/plan/wbs?orderId=${order.id}`);
+                    }}
+                  >
+                    单台计划
+                  </Button>,
+                  <Button
+                    key="detail"
+                    size="small"
+                    onClick={() => {
+                      setUnscheduledOpen(false);
+                      navigate(`/plan/orders/${order.id}`);
+                    }}
+                  >
+                    令号详情
+                  </Button>,
+                ]}
+              >
+                <List.Item.Meta
+                  title={
+                    <Space>
+                      <Text strong>{order.no}</Text>
+                      <Tag>{ORDER_STATUS_LABEL[order.status] ?? order.status}</Tag>
+                    </Space>
+                  }
+                  description={`工卡 ${order.cardCount} 张 · 待生效 ${order.pendingCount} 张${
+                    order.pendingCount === 0 ? ' · 存在未排期工卡' : ''
+                  }`}
+                />
+              </List.Item>
+            )}
+          />
+        )}
+        <div
+          style={{
+            marginTop: 16,
+            paddingTop: 12,
+            borderTop: '1px solid #f0f0f0',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 8,
+          }}
+        >
+          <Space wrap>
+            <Button
+              size="small"
+              onClick={() => {
+                setUnscheduledOpen(false);
+                navigate('/plan/floating');
+              }}
+            >
+              游离工卡池
+            </Button>
+            <Button
+              size="small"
+              onClick={() => {
+                setUnscheduledOpen(false);
+                navigate('/plan/orders');
+              }}
+            >
+              令号投产列表
+            </Button>
+          </Space>
+          <Button
+            size="small"
+            type="link"
+            onClick={() => {
+              setUnscheduledOpen(false);
+              navigate('/engine/monitor');
+            }}
+          >
+            去引擎监控查看日志
+          </Button>
+        </div>
+      </Drawer>
     </PageContainer>
   );
 }

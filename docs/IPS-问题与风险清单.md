@@ -1102,3 +1102,25 @@ pnpm exec tsx src/scripts/cleanup-legacy-demo.ts        # 仅剩 7 条 id=null
 - 接口实测（admin 令牌）：`GET /branding` 默认返回 `IPS 智能排产系统` + `/images/sdlogo.svg`；`PUT` 空名称 → 400「系统名称不能为空」；改名为「QA 测试系统名称」→ `/branding` 同步；上传 1×1 PNG → 返回 `logoObjectId/logoFileName` 与 `/api/ips/branding/logo?v=…`，公开 `GET /branding/logo` 200 图片（EADAF 预览转码为 WebP，浏览器可显示）；上传 `.txt` → 400；`DELETE logo` → 恢复默认 `logoUrl`、`/branding/logo` 404；最后恢复原系统名称并确认 `/branding` 为默认值（未留测试配置）。
 - 前端：`@ips/frontend` typecheck + build 通过；6082 经 Vite 代理访问 `/api/ips/branding` 200；`GeneralSettings`/`LoginPage`/`AppLayout`/`appSettings` 转换产物包含品牌逻辑；`AppLayout` 已接 `logo={logoUrl}`/`title={systemName}`。
 - 说明：EADAF 对象预览会转码图片（PNG 上传后返回 `image/webp`），属平台行为；替换 Logo 后旧对象保留在 EADAF 存储（未做删除）。
+
+---
+
+## 二十五、甘特图「未排产令号」改为就地抽屉触发排产（2026-12-15）
+
+### 25.1 问题与调整
+
+- **原行为**：`/viz/gantt` 顶部「未排产令号 N」与空态「去排产引擎」均跳转 `/engine/monitor`；用户反馈「跳转过去啥都做不了」——引擎监控页只展示状态/日志，未排产令号清单与操作入口不在那里，来回跳转不便。
+- **新行为**：点击「未排产令号 N」（及空态「处理未排产令号」）在甘特页打开**抽屉**：
+  - 列出 `overview.unscheduled.orders`（令号、状态、工卡数、待生效数）；
+  - **立即排产**：调用 `POST /api/ips/engine/run { workshopOrderId }`，只重算该令号的 `PENDING_EFFECTIVE` 工卡；提示「生效 x/y 张」，刷新甘特；若生效 0 张提示没有待生效工卡可排，并引导去单台计划/游离工卡池；
+  - **全部重算**：`POST /api/ips/engine/run`（等价引擎监控页「手动触发全量重算」）；
+  - **单台计划** → `/plan/wbs?orderId=…`；**令号详情** → `/plan/orders/:id`；
+  - 底部快捷入口：游离工卡池、令号投产列表；右侧保留「去引擎监控查看日志」（仅看日志时再跳转）；
+  - 排产后自动刷新甘特；WS 事件（`pipeline.changed`/`engine.status` 等）仍会触发防抖刷新。
+- **接口/服务**：`IPS/frontend/src/services/engine.ts` `runEngine(workshopOrderId?)` 支持局部重算；后端 `/engine/run` 原已支持可选 `workshopOrderId`，本轮仅接入前端。
+
+### 25.2 验证
+
+- 接口：`GET /gantt/overview?pastDays=10` 返回 `unscheduled = {count:1, orders:[{no:'GAN-DEMO-001',status:'IN_PROGRESS',cardCount:14,pendingCount:3}]}`；`POST /engine/run {workshopOrderId:<已完工令号>}` 返回 200 `{effected:0,total:0,skipped:0}`（局部重算作用域正确且不改数据）。
+- 前端：`@ips/frontend` typecheck + build 通过；6082 Gantt 转换产物含 `Drawer`/`立即排产`/`runEngine`，不再有按钮 `navigate('/engine/monitor')`（仅抽屉底部保留「查看日志」入口）。
+- 说明：本轮未实际对 GAN 的 3 张待生效卡执行排产（避免改动演示数据/游离池断言）；用户点击「立即排产」时按上述链路执行。
