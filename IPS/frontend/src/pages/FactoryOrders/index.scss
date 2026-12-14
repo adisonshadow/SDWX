@@ -1,0 +1,127 @@
+.fo-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin-bottom: 14px;
+
+  .fo-count {
+    margin-left: auto;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+}
+
+.fo-no {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1f2d3d;
+}
+
+.fo-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.4);
+}
+
+.fo-ext {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+
+  &__text {
+    overflow: hidden;
+    font-size: 12px;
+    color: rgba(0, 0, 0, 0.6);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.fo-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+
+.fo-col-full {
+  grid-column: 1 / -1;
+}
+
+.fo-source-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.55);
+}
+
+.fo-json {
+  max-height: 320px;
+  padding: 12px;
+  margin: 0;
+  overflow: auto;
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #1f2d3d;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: #f7f9fc;
+  border: 1px solid #eef2f7;
+  border-radius: 8px;
+}
+
+.fo-guide-title {
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1f2d3d;
+}
+
+.fo-guide-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+
+  code {
+    font-family: 'Cascadia Mono', Consolas, monospace;
+    font-size: 11.5px;
+    color: #1f2d3d;
+  }
+}
+
+.fo-guide-note {
+  font-size: 12px;
+  line-height: 1.7;
+  color: rgba(0, 0, 0, 0.55);
+
+  code {
+    padding: 1px 4px;
+    font-family: 'Cascadia Mono', Consolas, monospace;
+    font-size: 11px;
+    background: #f5f7fa;
+    border-radius: 4px;
+  }
+}
+
+.fo-guide-list {
+  padding-left: 18px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.9;
+  color: rgba(0, 0, 0, 0.65);
+
+  code {
+    padding: 1px 4px;
+    font-family: 'Cascadia Mono', Consolas, monospace;
+    font-size: 11px;
+    background: #f5f7fa;
+    border-radius: 4px;
+  }
+}

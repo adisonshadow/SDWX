@@ -23,7 +23,7 @@ import {
   Typography,
   theme,
 } from 'antd';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   HALF_DAY_OPTIONS,
@@ -32,6 +32,8 @@ import {
   WORK_CARD_STATUS_VALUE_ENUM,
 } from '@/constants/enums';
 import { usePatchSearchParams } from '@/hooks/useUrlQueryState';
+import { useIpsWebSocket } from '@/hooks/useIpsWebSocket';
+import { WS_EVENTS } from '@fmms/shared/ips';
 import {
   listWorkCards,
   recallWorkCard,
@@ -184,6 +186,33 @@ export default function PipelinePage() {
   useEffect(() => {
     loadCards();
   }, [loadCards]);
+
+  // 实时刷新：排产/WBS 调整、工卡状态、呼叫/齐套变化会广播 PIPELINE_CHANGED 等事件
+  const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleReload = useCallback(() => {
+    if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+    reloadTimerRef.current = setTimeout(() => {
+      reloadTimerRef.current = null;
+      loadCards();
+    }, 500);
+  }, [loadCards]);
+  useEffect(
+    () => () => {
+      if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+    },
+    [],
+  );
+  useIpsWebSocket((msg) => {
+    const type = String((msg as { type?: string })?.type ?? '');
+    if (
+      type === WS_EVENTS.PIPELINE_CHANGED ||
+      type === WS_EVENTS.WORKCARD_STATUS_CHANGED ||
+      type === WS_EVENTS.ENGINE_STATUS ||
+      type === WS_EVENTS.KIT_CHANGED
+    ) {
+      scheduleReload();
+    }
+  });
 
   const queue = useMemo(
     () => cards.filter((c) => QUEUE_STATUSES.has(c.status ?? '')).sort(sortQueue),

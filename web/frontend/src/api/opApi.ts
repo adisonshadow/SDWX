@@ -60,6 +60,7 @@ export interface WorkCardDetail {
   wbs_node: WbsNode | null;
   work_steps?: WorkStep[];
   repair_scheme?: RepairSchemeInfo | null;
+  inspection_items?: InspectionItem[];
 }
 
 export const fetchWorkCardDetail = (id: string) => get<WorkCardDetail>(`${BASE}/workcards/${id}`);

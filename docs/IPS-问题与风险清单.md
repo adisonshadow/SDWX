@@ -739,3 +739,337 @@ pnpm exec tsx src/scripts/cleanup-legacy-demo.ts        # 仅剩 7 条 id=null
 - **通知接收端续期**：`POST /api/ips/session/refresh` 原来放在 `callConfigRouter` 里，但先挂载的 `sortingGuideRouter` 顶层 `use(authenticate)` 会把它拦成 401「未认证：缺少 token」，access token 15 分钟到期后通知程序只能提示重新登录。改为独立的 `sessionRouter`，在 `app.ts` 中挂到其它 `/api/ips` 路由之前。
 - **验证**：IPS BFF（6081）重启后，通知程序下一次轮询自动换到新 token（`config.json` 的 `iat` 更新、refreshToken 轮换），`/api/ips/my-roles` 返回 200。
 - **重启**：IPS BFF 6081、web BFF 5180 已重启并加载新代码；通知程序未重启，靠自身轮询恢复。
+
+---
+
+## 十七、全流程模拟（PCS 工厂令号 → 完成工卡）发现（2026-12-14）
+
+> 完整过程、数据核对与复现步骤见 [IPS-PCS到完工全流程模拟测试报告.md](IPS-PCS到完工全流程模拟测试报告.md)。本轮脚本：`IPS/backend/scripts/simulate-pcs-flow.mjs`（`sim:pcs-flow`）。
+> **修复与复测结果见 §十九（同日修复；下列为修复前快照，保留追溯）。**
+
+**已修复并复测**
+- **IPS-067** 投产未按 BOP `sortOrder` 排序 → 工卡顺序/编号、工卡依赖 DAG、WBS L5、管道顺序错乱 `已修复`：`bopOperationNodeRepo.listByScheme`、`processStepRepo.listByOperation` 排序。
+- **IPS-068** 排产重算不替换投产预置计划时段 → 甘特/计划时段与派工日期不一致、工时错 `已修复`：引擎重算前清空待生效工卡旧时段并重建，同时剔除其产能占用。
+- **IPS-069** 排产只更新工卡计划、不更新单台计划任务 → 甘特仍显示投产日期 `已修复`：引擎同步 `WorkCardTask.plannedDate/plannedHalfDay`。
+- **IPS-070** 工步/工卡列表顺序随机（EADAF Find 无排序） `已修复`：`stepInstanceRepo.listByOperation` 按 `stepNo`、`getOrderOverview` 按 `pipelineOrder/workCardNo` 排序。
+
+**待决策 / 未修复**
+- **IPS-071** 令号/WBS 完工闭环缺失（工卡全 `REPAIR_DONE` 后令号仍 `IN_PROGRESS`、WBS 仍 `PENDING_EFFECTIVE`、甘特仍「生产中」，无完工动作） `待决策`。
+- **IPS-072** 工步实例无执行闭环（全部 `PENDING`；OPWeb 不回写工步，工卡详情仍「检验结果 -/待检」；提交不校验必检项） `待决策`。
+- **IPS-073** 【**P0 确认阻塞**】工卡编号规则冲突：`WO-CH-202612-01` → `WC-2-01-001`；工卡号后 4 位只有「月尾位+序号」，同月同序号不同修理方式（`WO-CH`/`WO-DE`/`WO-UL`）+ 自动取号会生成相同工卡号 → 工艺链路复测中默认取号投产直接报 EADAF 唯一约束错误（`ips_work_card_workCardNo_key`）；同时 `getByNo` 存在命中错误卡风险。证据与复现见 [工艺链路报告 §4.1](IPS-工艺BOM维修方案全流程模拟测试报告.md) `待决策`。
+- **IPS-074** 投产后未生成 `WorkCardPart` / `WorkCardKitRequirement`（齐套恒通过、结卡合格件数为空、件级链路脱节） `待决策`。
+- **IPS-075** 流程约束弱：排产不按工卡依赖拓扑（N06 早于 N05）、OPWeb 接受/提交不校验前序与是否已接受、不校验必检项 `待决策`。
+- **IPS-076** 排产忽略令号计划窗口（计划 12-15 起，引擎从 12-14 起排） `待决策`。
+- **IPS-077** PCS 回传未实现（仅入站；`PCS上报触发说明` 仍待联调） `待联调`。
+- **IPS-078** OVERHAUL 方案 6 道工序挂 `stationType` 为空的专机工位（WS-DIS/WASH/ASM/TEST），OPWeb 五类工位选不到（静态发现） `待处理`。
+- **IPS-079** 展示类：令号详情状态原始枚举 `IN_PROGRESS`；OPWeb 工卡详情产品/令号为空；OPWeb 默认停在无检验项的 S01 `待处理`。
+
+---
+
+## 十八、工艺链路复测（物料 → BOM → 工序/检验项 → 维修方案 → 完工）发现（2026-12-14）
+
+> 完整过程、负向校验与截图见 [IPS-工艺BOM维修方案全流程模拟测试报告.md](IPS-工艺BOM维修方案全流程模拟测试报告.md)。脚本：`IPS/backend/scripts/simulate-craft-flow.mjs`（`sim:craft-flow`）。
+> **修复与复测结果见 §十九（同日修复；下列为修复前快照，保留追溯）。**
+
+**本轮确认 / 新增**
+- **IPS-073 升级 P0**：默认取号投产 `WO-DE-202612-01` 与既有 `WO-CH-202612-01` 工卡号重复（`WC-2-01-001/002`），EADAF 唯一约束报错导致投产失败；显式 `WO-DE-202612-02` 绕过（详见 §4.1）。
+- **IPS-080** 投产失败非原子：失败后残留 `WO-DE-202612-01`（0 卡）+ BOM 实例 + BOP 实例 + 单台计划 + WBS 根，需手工清理 `待决策`（P1）。
+- **IPS-081** 标准工序无名称：新建弹窗/`POST /process-operations`/列表/详情均无 `name` 入口；BOP 节点与投产后工卡名称退化为编码 `OP-SIM-001`（P2）。
+- **IPS-082** BOP 关联 BOM 下拉只显示 `A320 v1`（多 BOM 不可区分）；工序列只显示 `OP-SIM-001 v1`；BOP 列表「更新时间」为空 `-`（P2）。
+- **IPS-083** 工序详情文案「工序完工条件：末端工步完成且强制检验点均合格后方可报完工」与实际不符：提交工卡不校验工步/检验项（本轮全部 PASS 未触发差异，但规则未落地）（P1，与 IPS-072 同源）。
+- **IPS-074 再次确认**：`OP-SIM-002` 工序 `kitRequired=true`、材料 `kitCheck=true`，投产后该卡仍 `kitRequirements=0`、`parts=0`、`qualifiedCount=null`。
+
+**本轮通过项**
+- 物料新建、BOM 新建/结构/校验/发布/展开/只读；负向：空 BOM 发布、重复发布、已发布改结构均被拒。
+- 工序/工步/检验点/检验项（StepForm）/材料挂载；负向：引用草稿工序被拒、BOP 未关联 BOM 发布被拒；工序发布校验（工时/工位）生效。
+- BOP 结构（N01→N02 + 拓扑预览）/发布/关联新 BOM；工序材料发布后自动匹配 BOM 位置（项号 1.1.1、路径 `/1/1.1/1.1.1`）。
+- 新 BOM/BOP 投产：BOM 实例 4 节点（项号/路径/用量/单位）正确、BOP 实例冻结 v1；2 卡派工、OPWeb 接受/检验/保存 3 条记录/提交完工均成功。
+
+---
+
+## 十九、修复与补测（2026-12-14 晚）
+
+> 针对 §十七/§十八 的修复与复测，以及版本/引用/标签/族/替代等原先未覆盖路径的补测。
+> 脚本：`simulate-pcs-flow.mjs`（新增断言）、`simulate-craft-flow.mjs`（新增断言）、`qa-regression.mjs`（`qa:regression`，23 项）、`qa-craft-regression.mjs`（`qa:craft-regression`，29 项）。
+> 结果快照（`IPS/backend/.tmp/`，gitignored）：`pcs-flow-final.json`、`craft-flow-final.json`、`qa-regression-final.json`、`qa-craft-final.json`。
+> 复测批次：PCS 流程 8/8 断言通过（令号 `WO-CH-202612-02`，8 卡 `WC-CH-202612-02-001..008`）；工艺流程 9/9 断言通过（令号 `WO-DE-202612-01`，2 卡 `WC-DE-202612-01-001/002`，`--tag=SIM2`）；QA 回归 23/23；工艺补测 29/29。
+
+### 19.1 已修复并复测
+
+| 编号 | 修复内容 | 复测证据 |
+| --- | --- | --- |
+| IPS-071 | 令号/WBS 完工闭环：IPS `repositories.ts` 新增 `syncOrderStatusAfterCardChange`（OPWeb 侧同口径）：接受→该卡 WBS 任务节点 `REPAIRING`；提交→`REPAIR_DONE`；令号下全部工卡终态（`REPAIR_DONE`/`CANCELLED`）→令号 `COMPLETED`（全取消则 `CANCELLED`）、WBS 根与任务节点收口 | PCS：`WO-CH-202612-02` 8 卡全 `REPAIR_DONE` → 令号 `COMPLETED`、WBS 根/L5 `REPAIR_DONE`；工艺：`WO-DE-202612-01` 同；QA D5/D11/D12 |
+| IPS-072 / IPS-083 | 工步/检验闭环：OPWeb 保存检验结果即回写 `StepInstance.inspectionResult/status`（PASS/FAIL→DONE，PENDING 保持）；IPS 工卡详情保存检验同步置 DONE；IPS/OPWeb 提交校验「强制检验点（有检验项且 `isMandatoryInspection`）必须 PASS」，不通过 400；**先校验、后落库**（失败不留检验记录、不改工步 DONE）；提交成功后全部工步收口 `DONE` | QA D6（FAIL 被拒且记录 0、卡仍 `REPAIRING`）、D7（PASS→S03:DONE:PASS）、D9/D10（齐套/必检分别拦截）；PCS 8 卡工步 `S01..S03 DONE`、检验记录 11 条、S03 PASS；craft 卡 001/002 S03 PASS |
+| IPS-073 | 工卡编号改为 `WC-{车间令号去前缀}-{3 位流水}`（`WO-CH-202612-01` → `WC-CH-202612-01-001`；旧/自定义令号 `1101` → `WC-1101-001`）；同月不同修理方式不再重号；投产前预检「车间令号已存在」「预测工卡号已存在」；`genWorkCardNo` 调用处传 `workshopOrderNoPrefix`；通用设置页/技术方案同步规则 | QA A1（80 卡无重号）、A2（新规则 10 卡）、A3（`WO-CH-202612-02` 与 `WO-DE-202612-01` 同月并存）；C1/C2/C3；PCS/craft 新卡号 |
+| IPS-080 | 投产原子性：新增 `LaunchCreated` 跟踪令号/BOM 实例/BOM 节点/BOP 实例/单台计划/WBS/工序实例/工卡/任务/时段/工步/依赖边/零件/齐套需求，异常按逆序补偿删除；预检全部前移到创建之前（BOP 工序引用、令号唯一、预测工卡号唯一） | QA C2（重复令号 400，令号/工卡计数不变）、C3（占位卡导致预测工卡号冲突 400，未创建令号、无残留）；PCS 流程首轮失败后 `--cleanup` 可清干净（含新增 parts/kits） |
+| IPS-074 | 零件/齐套实例化：投产按「工序材料 ∪ BOM 中命中本卡检验项 `partCode` 的物料；无工序材料时取 BOM 非根节点」生成 `WorkCardPart`（`partCode=Material.materialNo`、条码、数量）；按 `kitRequired` 且工序材料 `kitCheck=true` 生成 `WorkCardKitRequirement`（`satisfied=false`）；新增 `POST /api/ips/workcards/:id/kit/confirm`（Kit 页「齐套确认满足」/逐项「标记满足」）；OPWeb 提交增加齐套校验（与 IPS 同口径）；提交按零件统计 `qualifiedCount/unqualifiedCount`；`WorkCardPart.status` 写入用 EADAF 大写枚举，web 映射大小写归一；`listByWorkCard` 不再对有工步的卡按 `partCode` 全库兜底 | QA D1（parts=3、kitReq=1）、D9（齐套未满足 400）、D11/D12（确认后提交，qualified=parts）；PCS 8 卡 parts 2~5、qualified 等于 parts、kit 2/3 项确认；craft 001 parts=3、002 parts=1/kit=1/qualified=1 |
+| IPS-075 | 流程约束：排产按强制 NORMAL 边拓扑（前序完成后下一半日才可排）；IPS/OPWeb 接受与提交均校验前序（强制 NORMAL 边的前序须 `REPAIR_DONE`/`CANCELLED`）；OPWeb accept 区分原始状态（`PENDING_EFFECTIVE`/`KIT_SUSPENDED`/`LOAD_SUSPENDED` 不可直接接受，须 `PENDING_ACCEPT`/`PENDING_REPAIR`）；submit 要求 `REPAIRING`；演示兼容开关 `IPS_FLOW_GUARDS=off`（关闭前序/必检，状态机与齐套仍生效） | QA D2（未接受提交 409）、D3（前序未完成接受 409，OPWeb+IPS）、D4/D8/D13（重复接受/完成卡再次操作 409）；C6 DAG；PCS/craft 顺序执行通过 |
+| IPS-076 | 排产计划窗口：最早开始 = `max(今天, 令号 planStartDate)` 并与前序结束后的下一半日取晚；排产窗口覆盖令号最晚 `planEndDate` + 7 天（上限 60 天）；超出 `planEndDate` 输出日志提示 | QA C5（计划 12-20 起，两卡排 12-21AM/PM）、C6（后序开始晚于前序结束）；PCS 新令号计划 12-15 起，无早于 12-15 的时段 |
+| IPS-078 | 专机工位可见性（数据归类方案）：`WS-DIS/WASH/ASM` → `repair`、`WS-TEST` → `inspection_large`、`WS-STORE` → `receive_send`、`WS-EXC` → `repair`；`seed-demo.ts` 同步；已将存量 10 张 `stationType` 为空工卡按所在工位回填 | QA E1：大修令号 22 卡中 4 张专机卡（WS-DIS/WASH/ASM/TEST）在 OPWeb `repair`/`inspection_large` 工位与工卡列表均可见；`repair` 5 个工位、`inspection_large` 2 个工位 |
+| IPS-079 | 展示修复：令号详情状态用中文 Tag（`RELEASED/IN_PROGRESS/COMPLETED/CANCELLED`）；OPWeb 卡列表/详情 JOIN 令号、产品、架次工厂令号，回填 `product_name/order_no/batch_no/serial_no/product_model`；`mapStepInstance` 增加 `is_inspection_point`、卡详情返回 `inspection_items`，OPWeb 首开自动定位「含检验项的检验点工步」，后续刷新不重置；IPS 检验结果随保存回写 | QA D6/D7 工步 `S03:PASS`；craft 工步 PASS；`mapPart` 等 typecheck 通过；接口字段见 `web/backend` `repositories.ts`/`op.routes.ts`（产品/令号/序列号字段已返回） |
+| IPS-081 | 工序名称：`POST /process-operations` 与结构保存支持 `name`；新建弹窗/列表/详情展示名称；BOP 节点、投产后工卡名取工序名；工序克隆保留 `name` | craft verify：工序名非空、工卡名=工序名（`OP-SIM2-001`/`OP-SIM2-002` → 卡名）；QA H2 `name=大件故检与缺陷评估` |
+| IPS-082 | BOM/BOP 可读性：BOP 关联 BOM 下拉与列表显示「编号 · 名称 · v版本」；工序列显示「编码 · 名称 v版本」；BOP 列表新增「方案名称」列、更新时间改 `updated_at` | 前端 typecheck 通过；BOP 列表/编辑页字段与接口字段核对（`BOP` 列表返回 `name/updated_at`）；详见 craft 报告 §8 |
+| 其他修复 | ① 环路校验只看 `NORMAL` 边（FAIL/REWORK/PASS 返工回环不再误报）：`craft.routes.ts` 工步结构/BOP 结构/BOP 发布三处；排产/前序同样只看强制 NORMAL 边；② 工序克隆/升版复制检验项补 `InspectionItem.name`（EADAF 必填），修复前含检验项的克隆/升版必 400 且残留孤儿草稿；③ `inspectionItemRepo.listByWorkCard` 有工步实例时不再按 `partCode` 全库兜底（避免跨工序检验项混入导致 409）；④ OPWeb `submit` 补齐套校验；⑤ 校验前移（先校验后保存） | QA G1（排故路线含 FAIL 回边：克隆/发布/升版/发布/作废通过）、H1/H2（含 2 检验项的工序升版/克隆成功）；D6（失败不落记录）；typecheck 全绿 |
+
+### 19.2 补测覆盖与结果
+
+**`qa:regression`（23/23 通过）**：`A1~A3` 编号唯一/新规则/同月多方式并存；`C1~C6` 自动取号、重复令号预检、预测工卡号预检、排产 DAG、计划窗口；`D1~D13` 零件/齐套生成、未接受提交、前序拦截（双端）、接受/提交状态机、WBS 随接受更新、FAIL 必检拦截且不落库、PASS 回写与工步 DONE、齐套拦截/确认、完工自动收口、已完成卡再次操作；`E1` 专机工位与大修卡 OPWeb 可见。
+
+**`qa:craft-regression`（29/29 通过）**：`A1~A2` REF 展开（flat：expand0=0、expand1=13、all=13）与 impact；`B1~B5` BOM 克隆/升版（v2 DRAFT/9 节点含 REF）/负向（DRAFT 升版、DRAFT 作废、被引用作废）；`C1~C5` REF 保存允许未发布目标、发布被拒 `REF_TARGET_NOT_PUBLISHED`、REF 非叶/自引用/不存在校验；`D1~D2` 升版后 impact 最新版本、`refs/refresh` 错绑复现；`E1~E2` promote-node 正常/负向；`F1~F3` 排故免 BOM、非排故无 BOM 发布拒绝、结构引用 DRAFT 工序拒绝；`G1~G2` BOP 克隆/发布/升版/发布/作废全链路、DRAFT 负向；`H1~H4` 工序升版/克隆（名称与子表复制）/负向/作废引用旁路复现；`I1~I2` 标签维护与内置保护/互斥/必选 ROLE/自定义标签缺陷复现；`J1~J2` 物料族创建/修改/重码/无删除接口、替代新建/查询/修改/删除/同物料/临时无日期/重复/成环。
+
+**未覆盖/仍待联调**：PCS 回传（IPS-077 仍待联调）；生产测量设备联动；BOM 结构拖拽编辑等 UI 手势；promote-node 深层孤儿（见 19.3）。
+
+### 19.3 补测新发现（当时未修复，转待办；**均已在 §二十 修复**）
+
+- **NEW-001（P1）`refs/refresh` 按项号匹配导致错绑**：B1 升版 v2 发布后，刷新 B2 克隆的 REF（引用节点项号 1.1），应指向 v2 根节点（项号 1），实际指向 v2 项号 1.1（外筒），导致引用后子树结构缺失；且 refresh 未校验目标发布状态/草稿/环/深度，PUBLISHED 方案可被直接改写。建议按 `materialId`/根节点匹配并补校验。QA D2 复现。
+- **NEW-002（P2）`promote-node` 深层孤儿**：只删除直接子件，深层孙节点成为孤儿导致 `PARENT_MISSING`（研究静态发现；本轮仅验证正常浅层与负向，未修复）。
+- **NEW-003（P2）自定义标签可建不可用**：`validateTagCodes` 仅认内置标签，`QA_TMP` 赋给物料报「未知标签编码」；内置停用标签仍可选；物料族无删除接口、`seriesId` 不能清空。QA I2/J1 复现。
+- **NEW-004（P1）作废/发布引用校验缺失**：工序作废不校验 BOP 引用（作废仍成功，已发布 BOP 保持 `PUBLISHED` 指向已作废工序；新 BOP 再引用会被拒）；BOP 发布不校验所引用工序是否仍为已发布；BOP 作废无引用检查；BOM 作废只查 REF 引用、不查 BOP/令号。QA H4 复现。
+- **NEW-005（P2）专机工位归类为临时方案**：`WS-DIS/WASH/ASM` 归入 `repair`、`WS-TEST` 归入 `inspection_large`，会与 OP03/故检2 混列；如需独立「专机工位」入口，按调研方案扩展 `WorkstationType` 并在 OPWeb 增加按工位过滤/看板；同时注意大修 BOP 旧版 22 节点 vs 当前发布版 4 节点（N03/N04/N18/N19）的差异。QA E1 验证当前发布版 4 张专机卡可见。
+- **NEW-006（P3）存量演示数据遗留**：`demo:verify` 仍有 4 项失败（`GAN-WC-01..14` 无 `wbsNodeId`、GAN 任务悬空、`PENDING_EFFECTIVE=0` 导致游离池不足），为既有 GAN 演示数据问题，**非本轮引入**；修复前令号 `WO-CH-202612-01`、`WO-DE-202612-02` 保留作对照（旧编号、无 parts/kit、`IN_PROGRESS`），可分别用 `sim:pcs-flow --cleanup`（仅当前 state）或手工清理。`seed:gantt` 生成的 GAN 卡未建工步实例，必检校验对其早退放行。
+- **NEW-007（P3）保留策略**：`promote-node` 不重编号（保留原 bizNo）；`IPS_FLOW_GUARDS=off` 会放行存量演示卡的前序/必检（状态机、齐套、草稿/发布校验仍生效），仅用于存量演示对照，正常验收保持默认开启。
+
+### 19.4 环境与运维备注
+
+- 新增可选环境变量：`IPS_FLOW_GUARDS=off`（IPS BFF 与 OPWeb BFF 分别配置才生效）；默认开启，验收/回归保持开启。
+- 已做一次性数据迁移（未做迁移脚本，`seed-demo.ts` 已同步后续种子）：专机工位 `stationType` 归类（WS-DIS/WASH/ASM→repair、WS-TEST→inspection_large、WS-STORE→receive_send、WS-EXC→repair）；存量 10 张 `stationType` 空工卡按工位回填。
+- 工艺补测中因清理测试对象重建了 SIM2 BOM（`BOM-A320-NLG-SIM2-001`，现 id `de13b6e8-dd20-4412-ad2d-b37123cb7746`，名称 `A320 前起落架总成 BOM（工艺模拟）`），并将 `A320 检测维修方案`（SIM2，BOP id `4c5f2a11-19cf-4380-93d2-8fcc04971aeb`）与 `WO-DE-202612-01` 的 BOM 实例指向新 BOM，数据自洽。
+- 服务：IPS BFF(6081)、OPWeb BFF(5180) 已重启加载新代码；EADAF/前端保持在线。
+- 提交前自检：`@fmms/shared`、`@ips/backend`、`@ips/frontend`、`@fmms/web-bff`、`@fmms/web` typecheck 全通过；4 个模拟/回归脚本 `node --check` 通过。
+
+---
+
+## 二十、二次修复（2026-12-14 深夜）：19.3 全部处理 + 本地数据修复
+
+> 按“本轮未修的立即修、本地数据不对的可删改”要求，对 §19.3 的 NEW-001~007、IPS-077（PCS 回传）及演示数据 `demo:verify` 失败逐项处理。
+> 回归结果：`qa:regression` **25/25**、`qa:craft-regression` **37/37**、PCS 流程 **8/8** 断言、工艺链路 **9/9** 断言、`demo:verify` **PASS（全部通过）**。
+
+### 20.1 已修复项与证据
+
+| 编号 | 修复内容 | 复测证据 |
+| --- | --- | --- |
+| NEW-001 `refs/refresh` | ① 目标节点改为按「物料一致的非叶节点」匹配（无物料时取目标根），不再按 bizNo 匹配；② 仅 DRAFT 方案可刷新（PUBLISHED 须先升版）；③ 刷新目标必须是 PUBLISHED；④ 刷新后校验引用环与链深（`MAX_REF_DEPTH`）；⑤ 响应 `to` 带 `nodeId/itemNo` | QA D2（新版本根节点、目标项号=1）、D3（已发布方案刷新 400）、D4（目标 DRAFT 400） |
+| NEW-002 `promote-node` 深层孤儿 | ① 删除整棵子树（含孙节点）而非只删直接子件；② 复制节点不继承原 `bizNo`，原/新方案均按结构重算项号；③ 深层子树提升后无 `PARENT_MISSING` | QA E3：B2 克隆（9 节点）提升根 → 复制 9 节点、原方案剩 1 个 REF、无 `PARENT_MISSING`、新方案根项号=1、两方案发布 200；E1/E2 浅层正常/负向仍通过 |
+| NEW-003 标签/物料族 | ① 标签校验改用实时 DB 字典：自定义标签可赋给物料并持久化；停用标签（如 `HG_LIMITED`、`OUTSOURCE_REPAIR`）拦截；互斥/必选 ROLE 按 DB 定义；② `MaterialUpdate` 接口移除 `seriesId` 字段（passthrough），允许 `seriesId=null` 解除物料族（`sync-service-interfaces.ts` 增 `OMIT_FROM_UPDATE`，`apis.json`/`schemaMeta` 同步刷新）；③ 新增 `DELETE /material-series/:id`：被物料引用返回 400，空族可删；④ 新增物料族管理页 `/master/material-series`（新建/编辑/删除/成员展示），菜单「基础配置 → 物料族」；物料编辑抽屉清空所属物料族后按 null 提交生效 | QA I1（内置保护/互斥/ROLE/被引用删除/解除后删除）、I2（自定义标签持久化 `ROLE_PART,QA_TMP`；停用 `HG_LIMITED` 400）、J1（空族删除 200）、J3（成员引用 400 → `seriesId=null` 清空 → 解除后删除 200） |
+| NEW-004 作废/发布引用校验 | ① 工序作废：被非作废 BOP 节点引用 → 400；② BOP 发布：逐节点复核工序仍为 PUBLISHED，关联 BOM 须存在且 PUBLISHED；③ BOP 作废：被未完工令号的 BOP 实例使用 → 400；④ BOM 作废：除 REF 引用外，被非作废 BOP 关联 → 400 | QA H4（被 BOP 引用作废工序 400 → 作废 BOP 后工序可作废 200 → 新 BOP 引用已作废工序 400）、H5（绕过 BFF 将工序置 OBSOLETE 后 BOP 发布 400）、F4（关联 DRAFT BOM 发布 BOP 400）、B6（被 BOP 关联的 BOM 作废 400）、C7（未完工令号使用中的 BOP 作废 400） |
+| NEW-005 专机工位 | 改为独立工位类型：`WORKSTATION_TYPES` 增加 `special`（专机工位）；`WS-DIS/WASH/ASM/TEST/STORE/EXC` 的 `stationType` 迁为 `special`（`seed-demo.ts` 同步 + 存量卡回填）；OPWeb 工位选择/工卡列表新增「专机工位」入口（不再混入修理/故检2）；`renderOpBoard` 对 special 展示专用提示；`WorkCardDetail` 对 special 始终保留主屏接受/提交（不依赖副屏）；`mapWorkstation` 对空/未知类型归 `special` | QA E1：special 工位 6 个（WS-*）、专机卡 4 张均 `stationType=special` 且在 OPWeb `station_type=special` 可见、`repair` 仅剩 OP03 不混入；`qa:regression` 25/25 |
+| NEW-006 本地演示数据 / `demo:verify` | ① `seed-gantt.ts`：补建 WBS 五层（ROOT/PHASE/PACKAGE/GROUP/TASK）并回填 `WorkCard.wbsNodeId`、任务节点带 `workCardTaskId`；清理旧任务/WBS，并清理历史悬空 `WorkCardTask`；`GAN-WC-04/08` 调为 `PENDING_EFFECTIVE`（与 09 共 3 张）；② 重跑 `seed:gantt --apply` 重建 `GAN-DEMO-001`（14 卡） | `demo:verify` **PASS**：`工卡.wbsNodeId` 0 无效、`工卡任务.workCardId` 有效、8 状态齐全（`PENDING_EFFECTIVE=3`）、游离池≥3、每类工位有工卡；WBS 五层齐全 |
+| IPS-077 PCS 上报 | BFF 侧主动推送落地（不再依赖 EADAF Hook）：IPS BFF 与 OPWeb BFF 各新增 `lib/pcsReporter.ts`；事件：`workcard.accepted`（接受）、`workcard.completed`（完工，含 `qualifiedCount/unqualifiedCount`）、`part.disposed`（零件处置）、`outsourcing.created`、`scrap.created`、`inventory.transaction.created`；配置 `PCS_CALLBACK_URL`/`PCS_CALLBACK_TOKEN`（优先）或 `data/pcs-callback.json`（联调方便，无需重启）；未配置静默跳过；POST `{event,occurredAt,data}`；失败 3 次重试（200/600ms 退避），不阻塞业务 | QA D14：Mock 回调服务收到 8 条（`workcard.accepted`×2、`workcard.completed`×2、`part.disposed`×4），`x-pcs-token` 校验通过；配置在测试后自动恢复/清理。协议字段仍待与 PCS 侧最终对齐（如需改映射仅改 `pcsReporter.ts` 调用处） |
+
+**说明**：`demo:verify` 原 4 项失败（GAN 卡无 `wbsNodeId`、任务悬空、`PENDING_EFFECTIVE=0`、游离池不足）均由 GAN 演示数据造成；本轮按“本地数据可删改”要求修复 `seed-gantt.ts` 并重建 GAN 数据，未删除既有模拟令号/工艺数据。
+
+### 20.2 回归结果（最终）
+
+- `qa:regression` **25/25**（新增 C7 BOP 作废保护、D14 PCS Mock；E1 改 special 独立入口；原 23 项保留）。
+- `qa:craft-regression` **37/37**（原 29 项 + B6/F4/E3/D3/D4/H5/I2/J3/B7 等新增/升级校验；D2 改为验证修复后正确绑定）。
+- `simulate-pcs-flow --verify`：**8/8 断言通过**（`WO-CH-202612-02`）；`simulate-craft-flow --verify`：**9/9 断言通过**（`WO-DE-202612-01`）。
+- `demo:verify`：**PASS**；`@fmms/shared`、`@ips/backend`、`@ips/frontend`、`@fmms/web-bff`、`@fmms/web` typecheck 全通过；4 个脚本 `node --check` 通过。
+- 快照：`.tmp/{pcs-flow-final,craft-flow-final,qa-regression-final,qa-craft-final}.json`（gitignore）。
+
+### 20.3 环境/数据变更
+
+- EADAF 模型/接口：`IPS:master:MaterialUpdate` 服务接口移除 `seriesId`（经 `sync-service-interfaces.ts` 的 `OMIT_FROM_UPDATE` 固化，重跑脚本保持该形态）；`docs/apis.json` 已从 `applications-public/IPS/apis.json` 刷新，`schemaMeta.ts`/`demo-fields.ts` 已重生成。
+- 数据迁移（一次性）：6 个 WS-* 工位 `stationType=special` + 11 张存量卡回填；GAN 演示数据重建（14 卡，含 WBS/任务/边/时段）。
+- 新增页面：`/master/material-series`（基础配置 → 物料族）；标签选择器按实时字典展示自定义/启停标签。
+- PCS 联调：无需 EADAF Hook；在 IPS BFF/OPWeb BFF 设置 `PCS_CALLBACK_URL`（可选 `PCS_CALLBACK_TOKEN`）或放置 `data/pcs-callback.json` 即启用；测试时可用本地 Mock 验证。
+- 服务：IPS BFF(6081)、OPWeb BFF(5180) 已重启加载新代码；全部在线。
+
+### 20.4 仍待外部联调/后续
+
+- PCS 侧最终协议与字段映射（当前为通用 `{event,occurredAt,data}`；`outsourcing/scrap/inventory` 事件已接线，本轮 Mock 未触发这三类业务动作，联调时一并验证）。
+- 大修 22 节点历史 BOP 与现行 4 节点发布版差异仍保留为历史数据；BOM 结构拖拽编辑等 UI 手势未做本轮回归。
+
+### 20.5 BOM 编辑页校验/同步修复（用户反馈 2026-12-14 23:35）
+
+页面：`/craft/bom/:id/edit`（`IPS/frontend/src/pages/Craft/Bom/Edit/index.tsx` + `treeModel.ts`；后端 `IPS/backend/src/lib/bomTree.ts`、`craft.routes.ts`）。
+
+| 现象 | 根因 | 修复 |
+| --- | --- | --- |
+| 把节点 1.2 种类由「零件」改为「部件」后，校验仍显示 1 条警告；打开校验/节点看又是空的 | ① `serverIssues` 是页面加载时的快照，本地改种类后未失效，仍与本地校验合并计数；② 服务端 issue 只有 `nodeId`，前端树图标/节点提示按 `clientKey` 匹配 → 计数有、节点上无；③ 抽屉用独立的 `issues` 状态，与实时 `mergedIssues` 不一致；④ 本地 `localValidate` 未实现 `PART_UNDER_ROOT` 等提示项 | ① 脏态（有未保存修改）只按本地校验，非脏态合并服务端+本地；保存/发布被拒的服务端结果单独叠加并在再次编辑时清空；`handleValidate` 脏态改为立即本地校验并提示“保存时服务端复核”；② `normalizeServerIssues` 把 `nodeId` 映射到 `clientKey`，节点提示/树图标/抽屉“定位”一致；③ 抽屉标题与列表直接读实时 `mergedIssues`；④ 本地校验补齐 `PART_UNDER_ROOT`、`DUP_MATERIAL`、`TAG_ROLE_MISSING`、`MATERIAL_DISABLED`（消息与服务端一致，去重合并） |
+| 变更后刷新，节点种类/属性不一致 | 有子件的节点选「零件」时，前端保存自动改「部件」、后端落库原为 PART，读取/校验口径不统一（历史脏数据 `PART+子件` 也会出现误导性 `PART_UNDER_ROOT` 并刷新跳变） | ① UI：有子件的节点禁用「零件」选项，`updateNode` 拦截切换并提示；② 服务端 PUT tree 对有子件节点统一按 `ASSEMBLY` 落库；③ GET tree/校验/可编辑节点对 `PART+子件` 一律按 `ASSEMBLY` 返回与校验（历史数据自动归一） |
+| 产品结构树 body 高度 | 原 `maxHeight: 46vh` | 改为 `maxHeight: 300, overflow: 'auto'`（body 滚动，最大 300px） |
+
+- 验证：`@ips/frontend` typecheck + `pnpm build` 通过；`qa:craft-regression` 新增 **B7**（有子件节点改库为 PART → 读取=ASSEMBLY、无 `PART_UNDER_ROOT`、PUT 保存后=ASSEMBLY）**37/37**；`localValidate` 单测：零件挂根 → 1 条 `PART_UNDER_ROOT`，改部件 → 0 条；保存/刷新保真测试（改 remark/来源/用量/单位 + 移动节点 + 重排项号）重新加载与提交一致；目标 BOM `27cc3fde…` 当前 `validate` 与本地校验均为 0 问题。
+- 附带：`verify-demo` 的 BOM 编码唯一性口径修正为「同编码同状态唯一，DRAFT 与 PUBLISHED 可并存（版本族）」——升版/修订出的 DRAFT（如本次 `27cc3fde` 的 SIM2 DRAFT 与 `de13b6e8` 的 PUBLISHED 同 `BOM-A320-NLG-SIM2-001`）不再被误报；`demo:verify` 复跑 **PASS**（8 个方案同编码同状态 8/8 唯一）。
+
+### 20.6 顶栏用户显示「用户」兜底（不是登录态丢失）— 2026-12-15
+
+**现象**：登录后（或新标签页打开）IPS 管理端右上角显示「用户」而非当前账号姓名；页面功能正常，也没有跳登录。
+
+**结论**：不是登录态丢失，也没有 401；是**用户资料 store 初始化时机问题**。`useUserStore` 在模块首次加载（`routes.tsx` 静态引入 `AppLayout`）时只读一次 `sessionStorage`，此时 SSO 回调/`/auth/check` 尚未写入用户资料 → `user=null`；随后 `checkAuth()` 成功并把 `{user_id, username, name: 章小林…}` 写回 sessionStorage，但 store 没有刷新，`AppLayout` 的 `user?.name || user?.username || '用户'` 一直显示兜底「用户」，直到手动 F5 重新初始化 store 才恢复。
+
+**修复**（`IPS/frontend/src/auth/`）：
+- `AuthGate`：每次 `/auth/check` 完成后调用 `useUserStore.getState().refresh()`（成功即显示姓名；401 清空后 store 同步置空并跳登录）。
+- `AuthCallback`：`saveAuth` 后立即刷新 store，避免回调后首屏仍为空。
+- `auth.ts getUserInfo`：sessionStorage 为空但 localStorage 有令牌时，从 JWT payload 回退解析 `user_id/username`，保证任何时机都不会落到兜底「用户」。
+- 401 处理保持原逻辑：`request.ts` 拦截器 + `AuthGate` 均会清本地令牌并跳转 `/auth/login`（联调时若真被登出，仍会自动回登录页）。
+
+**验证**：用真实 EADAF 令牌 + BFF `/auth/check` 做逻辑测试（TSX 模拟 localStorage/sessionStorage）：启动时 store=null → `getUserInfo` 从 JWT 得 `{user_id, username:'admin'}` → `checkAuth()` 200 → `refresh()` 后 store 为 `{user_id, username:'admin', name:'章小林', email, department_id}`；清空 sessionStorage 后仍能从 JWT 回退。`@ips/frontend` typecheck/build 通过；Vite 热更新后刷新页面即可看到姓名（无需重新登录）。
+
+### 20.7 工厂令号表单说明 + 质量履历本改为文件上传（2026-12-15）
+
+**用户反馈**：新建/编辑工厂令号各 item 需要必要说明；「质量履历本」不是编号文本，而是**文件上传**（此前误按 `historyBookNo` 文本建模）。
+
+**改动**：
+- **表单说明**（两处：`/plan/factory-orders` 新建/编辑弹窗、投产页「新建工厂令号」弹窗）：顶部提示「型号=机型；架次/飞机参考=具体飞机/架次；质量履历本请上传文件」；每个 item 增加 `extra` 说明：
+  - 工厂令号编号：唯一、编号规则、MES/PCS 按编号 upsert；
+  - 名称：任务/批次名称用途；
+  - 型号：机型/装备型号（如 A320、B737NG），建议与产品装备型号一致，**投产匹配以产品型号+方案适用型号为准**；
+  - 架次/飞机参考：本批对应的具体飞机/架次（如 A320-B-6055 或 B-6088），一型号多架次，不参与 BOP 匹配/排产；
+  - 质量履历本：上传文件说明 + 旧版履历本编号保留提示；
+  - 扩展信息：外部系统（MES/PCS 等）JSON 字段示例；
+  - 投产页「新建产品」也补充说明：装备型号用于匹配 BOP；批架次与工厂令号架次不是同一字段；产品履历本号 vs 工厂令号质量履历本文件。
+- **质量履历本 = 文件上传**：
+  - EADAF `IPS:production:FactoryOrder` 新增 `historyBookObjectId`（对象存储 id）与 `historyBookFileName`（文件名）；`historyBookNo` 保留为旧数据/同步兼容的「履历本编号」，页面不再录入（编辑时保留原值）。
+  - 新接口：`POST /api/ips/factory-orders/history-book/upload`（multipart `file`，PDF/图片/Word/Excel，≤20MB）；`GET /api/ips/factory-orders/history-book/:objectId?mode=preview|download&filename=`（BFF 代理 EADAF 对象存储）。`historyBookObjectId` 在 Update 接口中按 `OMIT_FROM_UPDATE` 省略（passthrough），空值传 `null` 清空（UUID 列不接受 `''`）；清空文件时若无文件名入参顺带清空 `historyBookFileName`；MES/PCS 同步同样支持传 `historyBookObjectId/historyBookFileName`（空值清空）。
+  - 前端：新增 `components/FactoryOrderHistoryBook.tsx`（上传/替换/预览/下载/移除 + 列表单元）；工厂令号列表新增「架次 / 飞机参考」列，质量履历本列显示文件（无文件回退旧编号），型号/架次/履历本列带 Tooltip；投产页工厂令号下拉标签追加架次；接口说明弹窗同步字段说明。
+  - 脚本/契约：`provision-factory-order-model.ts` 纳入新字段；已 `--apply` 物化、`sync-service-interfaces --entity IPS:production:FactoryOrder --apply`、重启 EADAF、刷新 `docs/apis.json`、重生成 `schemaMeta.ts`/`demo-fields.ts`；`IPS/docs/entities.ts`、`packages/shared` 类型同步。
+- **验证**：
+  - 上传中文文件名 `质量履历本-测试.pdf` → 200 `{object_id, file_name:'质量履历本-测试.pdf'}`；不支持扩展名（`.exe`）→ 400；
+  - 预览返回 `application/pdf` + `inline`，下载 `attachment`，字节与上传一致（PDF 头正确）；
+  - 临时工厂令号：创建带文件 → 列表/关键字（含文件名）可查 → `PATCH` 空文件清空 200 → 再设 200 → `null` 清空 200 → PCS 同步更新字段/清空 200 → 删除清理；`historyBookObjectId` EADAF 列推断 UUID，Update 已省略避免 `Invalid UUID`；
+  - `@ips/backend`/`@ips/frontend`/`@fmms/shared` typecheck、`@ips/frontend` build 通过；EADAF 重启后 6 条既有工厂令号数据完好。
+
+---
+
+## 二十一、单台计划 WBS 详细 review 与修复（2026-12-15）
+
+> 起因：用户打开 `/plan/wbs?orderId=bd5f8b51…`（`LG-LH-20261101`，旧演示令号）查看「修理结束（REPAIR_DONE）」节点，抽屉仍显示「调整时段 / 工时切换」；并判断「之前 AI 设计的单台计划 WBS 可能还有其他问题」。按此对 WBS 页面、后端接口、数据与跨页口径做了完整 review；下面区分「已修并验证」与「仍待后续」。
+
+### 21.1 本轮已修并验证
+
+| 问题 | 修复与验证 |
+| --- | --- |
+| **终态/已开工节点仍可操作**（用户报告） | 规则：仅未开工工卡可操作（`PENDING_EFFECTIVE/PENDING_ACCEPT/PENDING_REPAIR/KIT_SUSPENDED/LOAD_SUSPENDED`）；`REPAIRING`、`REPAIR_DONE`、`CANCELLED` 或令号 `COMPLETED/CANCELLED` 只读。前端按此隐藏/禁用按钮并显示只读 Alert；后端 `/wbs/nodes/:id/plan`、`/hours`、`/postpone` 均按同一规则拒绝（`lib/wbsRules.ts`）。验证：QA D5a/D13b、demo 数据只读探测（REPAIR_DONE/REPAIRING → 400） |
+| **「调整时段」不同步**：原实现走通用 CRUD 只改 `WorkCard.plannedDate`，导致与甘特/负荷/任务/时段漂移 | 新接口 `PATCH /wbs/nodes/:id/plan`：校验只读、日期下限（不早于今天/令号计划开始）、前序/后续 DAG；整段平移 `WorkCardPlanSlot`，同步 `WorkCard`、`WorkCardTask`、slot 名称；超 `planEndDate` 返回 warning。验证：QA D5b（调整+还原，card/task/首时段一致）；历史 7 张漂移卡已对齐 |
+| **工时切换不重排时段**（原仅写 `selectedHours`） | `PATCH /wbs/nodes/:id/hours` 重写：仅未开工可切换；按工位半日产能（`WorkstationCapacity.dailyLoadHours/2`）在既有开始时段上重排本卡 PlanSlot（缩短裁尾/增加追加），同步 `WorkCard.selectedHours`、`WorkCardTask`/`WorkCard` 起始、`WbsNode.estimatedMinutes`，并做后续 DAG 冲突校验；`PENDING_EFFECTIVE` 可切工时但不可调时段/顺延。验证：QA D5c（3h→2.5h→3h，selected/slots/estimated 同步） |
+| **批量顺延无状态/DAG 守卫、父节点级联误选、多时段写回错位** | 后端：仅未开工 TASK、跳过 `PENDING_EFFECTIVE`/非 TASK/不可编辑并返回 skipped；**先整体校验 DAG**（前序/后续冲突整体 400，不落库）；按自然日同步 WBS remark、WorkCard、WorkCardTask、PlanSlot（**原始 slot 先按时间排序再一一对应写回**，修复 15 张多时段卡错位风险）；超计划结束给 warning。前端：`checkStrictly:true`，仅可编辑 TASK 可勾选（父节点/已开工/终态禁用），弹窗文案改为真实行为。验证：QA C9（仅顺延前序被拒且不落库）、D5d（顺延+还原同步 task/slot/remark） |
+| **WBS 五层未落地**：新投产只有 ROOT+TASK 平铺，与设计文档（ROOT→PHASE→PACKAGE→GROUP→TASK）、demo/旧令号不一致 | `orders/launch` 改为按工位归类懒创建 PHASE/PACKAGE/GROUP（`lib/wbsHierarchy.ts`），TASK 挂 GROUP；`isRoutine`/`isMaterialBundle` 改为继承工序/工卡（原恒为 true/false）。`backfill-wbs-hierarchy.ts`（`pnpm run wbs:backfill`）为历史平铺令号补齐：补建 32 个父节点、挂接 20 个 TASK，8 个令号全部五层；并修正 24 个 TASK 的例行/齐套标记、4 个 ROOT 的 mpath/sortOrder。验证：QA C8（五层+层级链）、demo:verify 新增「每令号单根/五层齐全/TASK 层级链」 |
+| **派工后 WBS 状态不刷新**（引擎只改卡/时段） | `engine/run` 派工后对 `affectedOrders` 调 `recomputeWbsStatuses`。验证：QA C8b（引擎后全部节点 PENDING_ACCEPT） |
+| **汇总节点状态不归并 / 空分支污染 / 令号不收口** | `recomputeWbsStatuses`：TASK 跟随工卡（覆盖挂起/生效/召回等全部状态）；PHASE/PACKAGE/GROUP/ROOT 按「全部 TASK 后代」rollup（空分支不参与，前端对无 TASK 后代显示 `—`）；OPWeb BFF 的 `syncOrderStatusAfterCardChange` 同步同口径。新增 `recomputeOrderStatus` 并在卡事件 + 回填调用；历史 `WO-CH-202612-01`、`WO-DE-202612-02`（全部卡 REPAIR_DONE 但令号 IN_PROGRESS）已收口 COMPLETED。验证：QA D5（祖先 GROUP>PACKAGE>PHASE>ROOT 均 REPAIRING）、D12（全部节点含汇总 REPAIR_DONE）、demo:verify「全部工卡终态令号已收口」 |
+| **数据截断**：`listByOrder`/`listByPlan` limit 100、WBS 页面 `listWorkCards(pageSize:200)` 被压到 100、令号列表 CRUD 默认 20 | `workCardRepo.listByOrder`、`wbsNodeRepo.listByOrder`、`workCardTaskRepo.listByPlan` 改 `findAll` 分页拉全；`GET /wbs/trees/:id` 一次返回 `order + cards(含 planSlots)`；令号列表分页拉全并排序/展示状态。验证：QA C8 cards=2 与 order 状态；旧 34 卡令号完整 34 卡/53 节点 |
+| **WBS API 可绕过/破坏结构** | `PATCH /wbs/nodes/:id` 增：终态令号只读、编码唯一、父节点同令号/不成环、父层级必须 = 当前层级-1、TASK 不可挂子/已关联工卡的 TASK 不可改汇总、禁止手工改 WBS 状态（由卡/rollup 自动维护）、成功后重算 mpath+状态。**通用 CRUD 写保护**：`production/WorkCard`、`production/WorkCardTask`、`schedule/WorkCardPlanSlot`、`wbs/WbsNode` 的 POST/PATCH/DELETE 返回 403（禁止绕过状态机/DAG/齐套/必检/WBS 同步），GET 不受影响。验证：QA C10（CRUD 绕过 403） |
+| **负荷/利用率/引擎产能统计把终态与占位时段算占用** | `engine` 的 usage、`/load/workstations`、`/analytics/utilization` 排除 `REPAIR_DONE/CANCELLED/PENDING_EFFECTIVE` 卡的 slot（WBS 显示与产能口径一致）；历史 slot 保留用于追溯，不参与占用。验证：`qa:regression`/flows 通过；`LG-LH-20261004` 空分支不再污染根（ROOT=REPAIR_DONE） |
+| **前端切令号/加载/竞态** | 切令号立即清空树/工卡/选择/抽屉/弹窗并递增请求序号；`loadTree` 增加 catch 与过期响应丢弃；失败/令号状态清理一致；`cardForNode` 改为 `wbsNodeId` 优先（与后端一致）；抽屉在树/卡刷新后自动同步；计划弹窗初始值夹到 `planMinDate`；工时 ≤0 校验；标题/空态文案修正。验证：typecheck/build；WBS 页面 6082 已加载新代码 |
+
+**数据/脚本**：`pnpm --filter @ips/backend run wbs:backfill`（默认 dry-run，`--apply` 写入；幂等）。本次已执行：五层补齐 32 父节点/20 TASK、漂移修复 7 工卡、预计工时 2、TASK 标记 24、ROOT 元数据 4、令号收口 2；二次 dry-run 为 0 变更。
+
+**最终回归（2026-12-15）**：
+- `qa:regression` **34/34**（新增 C8/C8b/C9/C10、D5a~D5d、D13b；D5/D12 改五层与全节点断言）
+- `qa:craft-regression` **37/37**
+- `simulate-pcs-flow --verify`：**8/8 断言**；`simulate-craft-flow --verify`：**10/10 断言**（新增每令号五层/全部节点 REPAIR_DONE）
+- `demo:verify` **PASS**（新增 WBS 单根/五层/层级链/TASK=卡状态/非例行标记/终态令号收口/工卡与任务=首时段 8 项检查）
+- `@ips/backend`、`@fmms/web-bff`、`@ips/frontend`、`@fmms/shared` typecheck + `@ips/frontend` build 通过。
+
+### 21.2 仍待后续（已 review、本轮未改，按优先级）
+
+> **2026-12-15 后续更新**：用户随后要求「设计组织架构与角色 + 继续修改本轮未改 items」。§21.2 中第 1/2/3/4（WBS 写权限与操作留痕部分）/5（单实例串行化部分）/7/8 已在本轮修复，另完成 EADAF 组织/角色/权限/演示账号搭建；剩余项见 **§二十二**。
+
+1. **非例行插单未纳入 WBS**（P1）：`POST /workcards/non-routine` 只建 WorkCard，不建 WorkCardTask/PlanSlot/WBS TASK（无 `wbsNodeId`），也不校验令号终态；设计文档要求独立「异常返工 1.09」分支。已有 2 张非例行卡（`WC-2611-023/024`）的 WBS TASK 标记已随回填补齐为 `isRoutine=false`，但分支仍挂在普通 GROUP；后续需统一编排与分支生成，且 `recomputeWbsStatuses` 已能兼容（无 wbsNodeId 的卡不参与投影）。
+2. **手工调整/切换的产能占用校验与工作历**（P1）：`/plan`、`/hours`、`/postpone` 已做只读/日期下限/DAG/planEnd warning，但未做同工位其它卡的半天容量超订校验；也未避免周末/节假日（引擎只跳周末、不读 `AppSettings.holidayDates`；甘特按节假日置灰但按 hours 反推格数、不读 PlanSlot）。建议统一工作历与容量预留服务。
+3. **写路径上下文 fail-open**（P1）：`loadWbsContext` 对 EADAF 读取失败仍 `catch` 降级（edges/order/tasks/slots 读失败可能使 DAG/只读校验失效或漏移时段）；建议写路径改为读失败即 5xx。
+4. **权限/审计**（P1）：WBS 写接口仅登录校验（无角色/令号级数据范围），`/plan`/`/hours` 未记录操作人（`postpone` 仅在 remark 追加时间戳）；通用 CRUD 写保护已加，但其它实体/直接 EADAF 写入仍不在审计内。建议接入 EADAF 角色与统一审计。
+5. **事务/并发/幂等**（P2）：`plan`/`hours`/`postpone` 为多表顺序写，无事务/补偿/版本号；并发编辑 last-write-wins，失败可能半更新；`recompute` 与批量取消逐卡全量计算有性能余量；`loadWbsContext` 为 N+1 + 全表读，超大令号需优化。
+6. **PlanSlot 生命周期**（P2）：终态/占位时段只在负荷/引擎统计中过滤，数据仍保留（WBS 对终态节点展示历史时段）；后续可迁移为「占位/预排/正式/释放」状态字段并在 cancel/recall/submit 时自动释放，同时清理 GAN 等数据中的 PENDING_EFFECTIVE 占位。
+7. **多源生成逻辑收口**（P2）：`seed-demo` 仍自带一套 phase/package 映射与两段 `mpath`、L5 编码不连续、`isRoutine` 固定 true；`seed-gantt` 另有五层实现；后续统一复用 `wbsHierarchy`/`wbsRules`（回填已覆盖现有数据）。
+8. **甘特/管道/WBS 跨页实时**（P2）：甘特/管道/工卡详情未订阅 `PIPELINE_CHANGED`（WBS 调整后已广播）；WBS 调整不更新 `pipelineOrder`；甘特仍按 hours 反推格数而非 PlanSlot，前置统计未区分 `NORMAL` 边；`workCardEdgeRepo.listAll` 5000 上限、`listByCard` 100 上限。
+9. **WBS PATCH 进一步收紧**（可选）：UI 未使用该接口；本轮已加结构/状态/终态校验，但改 `nodeType` 时子节点兼容性（如 GROUP→PACKAGE 子节点类型）与工卡关联的完整校验仍建议后续补齐，或直接停用该接口。
+
+---
+
+## 二十二、组织架构/角色权限落地与 §21.2 后续项修复（2026-12-15）
+
+### 22.1 组织架构（EADAF，参考「奈丽生产部」）
+
+| 项 | 落地结果 |
+| --- | --- |
+| Top 部门 | **故检修理线**（独立顶级组织，`parent_id=null`，id `88872799-396d-4f6d-995f-6b2902d4821a`），描述含组织定位与角色说明 |
+| 平台应用绑定 | 根组织绑定 **IPS**（`10000000-0001-4000-8000-000000000005`）；下级组织不单独绑定，继承根组织绑定。说明：OPWeb/FMMS 暂未绑定，如后续要求 OPWeb 仅限本组织访问，可在根组织追加 FMMS 应用绑定（当前未加，避免影响既有 OPWeb 账号） |
+| 下级组织单位（7 个） | 产线管理组、技术专家组、分拣班组、故检1班组、故检2班组、修理班组、收发班组；描述写入「职责 + 岗位 + 对应角色编码」（对照奈丽生产部写法） |
+| 组织-角色策略 | 与奈丽生产部一致：**角色直接授予成员**，组织不绑定角色；避免「技术专家组（产品技术员/试验员/检验员）」「收发班组（器材保管工/操作员）」因组织角色继承导致一人多岗全量权限。各组织描述已标明常见岗位角色 |
+
+### 22.2 角色与权限（v0.5 §五 / §5.1）
+
+- **8 个业务角色**（code → 名称）：`ips:product-tech` 产品技术员、`ips:prep-tech` 生产准备技术员、`ips:inspector` 故检员、`ips:operator` 操作员、`ips:tester` 试验员、`ips:quality` 检验员、`ips:keeper` 器材保管工、`ips:prep-worker` 生产准备工；角色描述标注对应 UC-001~UC-010。
+- **权限矩阵**：按 v0.5 §5.1 落地 19 个 `ips:*` 权限（`ips:access`、`screen:view`、`workcard:view/execute`、`tools:config/use/maintain`、`tray:config`、`agv:request`、`inventory:view/manage`、`disposal:view/execute`、`call:request/receive`、`config:manage`、`user:manage`、`bop:view`、`wbs:write`），并绑定到角色；`ips:wbs:write` 仅授予产品技术员/生产准备技术员。
+- **操作员(组长)**：按 v0.5 说明不单设角色，统一 `ips:operator`；组长职责由 `ips:call:receive` 承载（产品技术员同有接收权限）。
+- **演示账号（12 个，参考奈丽 test_* 岗位账号）**：`ips_product_tech`、`ips_prep_tech`、`ips_prep_worker`、`ips_inspector1/2`、`ips_sort_op`、`ips_repair_op`、`ips_team_lead`、`ips_tester`、`ips_quality`、`ips_keeper`、`ips_io_op`；直接授予对应角色（不依赖组织继承），初始密码 `123456`（`IPS_DEMO_PASSWORD` 可覆盖）；已清除 EADAF 新建用户的 `must_change_password` 限制，便于本地演示，正式人员请在 EADAF 控制台改密/停用或替换。
+- **初始化/校验脚本**：`IPS/backend/src/lib/ipsOrgModel.ts`（组织/角色/权限/账号唯一定义）、`src/scripts/setup-org-roles.ts`（`pnpm run org:setup -- --apply`，幂等；`--no-users` 只建组织/角色/权限）、`src/scripts/verify-org-roles.ts`（`pnpm run org:verify`）。
+
+### 22.3 权限与审计落地（本轮）
+
+- **WBS 写权限**：`PATCH /wbs/nodes/:id`、`/plan`、`/hours`、`POST /wbs/nodes/postpone` 增加 `requireWbsWrite`（`ips:wbs:write`，update）；`SUPER_ADMIN` 直通；无权限返回 403。`GET /wbs/trees/:id` 返回 `canWrite/writeDeniedReason`，前端据此隐藏/禁用操作按钮并显示「当前账号无单台计划调整权限」提示。
+- **权限判定实现**（`IPS/backend/src/auth/ipsPermissions.ts`）：以 `auth/check` 的 `role_codes`（含组织继承角色）+ 应用令牌读取 `/roles/:id` 的 `Permissions` 为准，并用 `ipsOrgModel.ROLE_PERMISSIONS` 兜底；**不使用** `/permissions/users/:id`（实测返回范围偏大）。
+- **OPWeb 权限修复**：`web/backend/src/auth/eadafPermissions.ts` 同样改为 role_codes + 角色详情，修复原「`/permissions/users/:id` 越权返回」导致任何登录用户都可能通过 `line_issue:*` 校验的安全问题（C6 串件申请/审批）。其余 OPWeb/IPS 业务路由尚未按角色全量门禁，见 22.5。
+- **操作留痕**：WBS `调整时段`/`工时切换`/`批量顺延` 追加 WBS 节点 `remark`（时间 + 操作人 + 前后值/工作日数），抽屉新增「操作记录」；`/plan`、`/hours` 响应返回 remark；`/postpone` 原时间戳升级为「N 个工作日 @ 时间（操作人：xxx）」。
+- **并发（单实例）**：WBS 四个写路由经 `serializeWbsWrites` 串行执行，避免同一 BFF 进程内并发交错写；跨实例/数据库级事务与版本号仍待后续。
+
+### 22.4 §21.2 后续项完成情况
+
+| §21.2 项 | 状态 | 说明与验证 |
+| --- | --- | --- |
+| 1 非例行插单纳入 WBS（1.09） | **已修** | `POST /workcards/non-routine` 重写：新建独立 `OperationInstance`（复制参照工序的标准工序，不复用原实例）、新建 `WorkCardTask`（`wbsOrder` 顺序）、建立 `PHASE L2-04 异常返工/追加排故阶段（1.09）→ PACKAGE L3-08 → GROUP {工位}异常返工组 → TASK`；`isRoutine=false`、`card.wbsNodeId` 回填、`operationInstanceId` 关联、直接 `PENDING_ACCEPT` 进管道（不预占 PlanSlot，属直接插单）；校验参照工序归属令号、令号非终态；失败逆序补偿清理；支持可选的工序名称/预计工时（默认 4h）。前端创建页改为「参照工序实例」+ 新增名称/工时字段。QA **F1/F2/F3**（分支/状态/关联/负向/调整时段+工时切换） |
+| 2 工作历/节假日 + 产能预留 | **已修** | 新增 `lib/wbsRules.ts` 工作历（周末按 `ScheduleConfig` + 节假日按 `AppSettings.holidayDates`）：`/plan` 拒绝非工作日目标/平移后落在非工作日；`/hours` 新增时段跳过周末/节假日；`/postpone` 改为**按工作日**顺延（跨周末压缩保持顺序）；引擎排产槽位跳过节假日；WBS 手工调整增加**跨令号半日产能校验**（`WorkStationCapacity.dailyLoadHours/2`，排除本卡/本批旧时段，历史已超订不阻断裁剪，仅当新占用超产能且比变更前更差时报错）；`/plan`/`/hours`/`/postpone` 产能不足返回 400。QA **F4**（周末计划拒绝/120h 跳过周末/满产能 400） |
+| 3 写路径 fail-open | **已修** | `loadWbsContext(orderId,{strict:true})` 用于 `/plan`、`/hours`、`/postpone`：order/cards/nodes/tasks/edges/slots 任一读取失败即抛出（500），不再降级放行；计划时段改一次全量拉取内存分组（消除逐卡 N+1 与 100 条截断），`listByCard`/`listAll` 分页拉全，`workCardEdgeRepo.listAll` 去掉 5000 硬上限 |
+| 4 权限/审计 | **部分完成** | WBS 写权限 + 操作人留痕 + OPWeb `line_issue` 权限判定修复已落地（见 22.3）；**剩余**：其他 OPWeb 作业路由（accept/submit/effect/cancel/kit 等）与 IPS 页面级/菜单级权限尚未按角色全量门禁；审计仍写入节点 remark，未建独立审计日志表 |
+| 5 事务/并发/性能 | **部分完成** | 单实例 WBS 写串行化；非例行创建带补偿清理；`loadWbsContext` 批量拉取优化；**剩余**：`/plan`、`/hours`、`/postpone` 仍为多表顺序写、无跨表事务/补偿/版本号，跨实例并发 last-write-wins；批量取消逐卡全量重算性能未优化 |
+| 6 PlanSlot 生命周期 | **部分完成** | 产能/负荷/引擎 usage 已排除终态与待生效占位；WBS 对 PENDING_EFFECTIVE 隐藏时段；**剩余**：占位/终态时段仍保留在库（无清理/状态字段），`GAN-DEMO-001` 等 PENDING_EFFECTIVE 占位仍在；非例行不预占时段为设计选择；未做 cancel/recall/submit 自动释放 |
+| 7 生成逻辑统一 | **已修（seed-demo）** | `seed-demo.ts` 改用 `resolveWbsBucket` 归类、完整 `mpath`、按令号连续 L5 编码、`isRoutine` 跟随工卡、生成后调用 `recomputeWbsStatuses`；未重跑 `seed:demo`（保留既有演示数据，已有数据由回填修正）；`seed-gantt` 仍为独立五层实现，后续可共用 |
+| 8 甘特/PlanSlot + 跨页实时 | **已修（主要）** | `/gantt/overview` 返回每卡真实 `slots`、`placeholder`、边 `edgeType`；甘特优先按 PlanSlot 渲染（待生效占位不画成已排；无时段卡如非例行按工时兜底），`predCount` 仅统计 `NORMAL` 且必选的边；甘特、管道、工卡详情订阅 WS 并在 `PIPELINE_CHANGED`/`WORKCARD_STATUS_CHANGED`/`ENGINE_STATUS` 等事件后防抖刷新；**剩余**：WBS 调整不重算 `pipelineOrder`；`/gantt/workshop-order/:id` 未同步 slots 字段（现前端未用） |
+| 9 WBS PATCH 收紧 | **部分完成** | 已加终态令号只读、父层级相邻、TASK/卡关联保护、禁止手改状态、成功后重算；**剩余**：改 `nodeType` 时子节点类型兼容（如 GROUP→PACKAGE 非 TASK 子节点）未穷举校验 |
+
+### 22.5 仍待后续（下一优先级）
+
+1. **OPWeb/IPS 业务路由全量角色门禁**：目前仅 WBS 写接口 + 串件权限校验落地；工卡 accept/submit/effect/cancel/kit/recall 等仍为登录即可操作（v0.5 权限矩阵已建好权限，可按 `ips:workcard:execute` 等逐步接入，并保留超管直通与演示账号）。建议配合 EADAF 角色与操作人留痕统一做。
+2. **独立审计日志**：当前操作留痕在 WBS `remark`（可见、简单），建议增加审计实体/日志（操作人、时间、实体/前后值、原因），覆盖计划/工时/顺延/工卡状态/权限变更。
+3. **事务/跨实例并发**：WBS 多表写需统一 service + 补偿/版本号/幂等键；批量取消/重算合并批量更新；跨实例锁或乐观锁。
+4. **PlanSlot 生命周期与历史清理**：引入占位/预排/正式/释放语义（或状态字段），在 cancel/recall/submit 自动释放；清理历史终态/占位时段；非例行直接插单是否预留产能需业务确认。
+5. **组织/角色后续**：真实人员账号与岗位调整（演示账号仅用于本地）；如需 OPWeb 也限制在故检修理线，给根组织追加 FMMS 应用绑定；如需按班组数据范围（如故检1/2只看本班组工位），结合 EADAF 组织与 IPS 页面做数据范围。
+6. **其他**：`seed-gantt` 与 `seed-demo` 共用层级逻辑；`/gantt/workshop-order/:id` 返回 slots；WBS 调整联动 `pipelineOrder`；`/plan`/`/hours`/`/postpone` 无跨表事务；`PENDING_EFFECTIVE` 占位数据清理；`WBS PATCH` 子节点类型兼容校验。
+
+### 22.6 本轮验证（2026-12-15）
+
+- `pnpm run org:verify`：**PASS**（Top 部门/IPS 绑定/7 组织单位/8 角色/19 权限矩阵/12 演示账号/SSO 角色隔离/WBS 写权限 403 与放行）
+- `pnpm run org:setup -- --apply`：幂等（重复执行无重复组织/角色/权限/账号）
+- `qa:regression`：**38/38**（新增 F1 非例行 1.09 分支、F2 非例行负向、F3 非例行 WBS 操作、F4 工作历与产能；D5d 备注校验升级）
+- `qa:craft-regression` **37/37**；`simulate-pcs-flow --verify` **8/8**；`simulate-craft-flow --verify` **10/10**；`demo:verify` **PASS**
+- 类型检查/构建：`@fmms/shared`、`@ips/backend`、`@fmms/web-bff`、`@ips/frontend` typecheck；`@ips/frontend` build 通过
+- 数据：8 个令号全部五层；80 张工卡与 80 个 TASK 状态/标记一致；工卡/任务起始=首时段；无 QA 残留令号
+
+---
+
+## 二十三、IPS 管理端新增「系统管理 → 组织与用户」（复制 naili PCS `/system/org`，2026-12-15）
+
+> 需求：把 `D:\DEV\naili\PCS` 的 `/system/org` 页面功能复制到当前 SDWX 的 IPS 管理端（新增 `/system/org`），**不要顶部 Alert、不要显示「权限映射」**；按 IPS/故检修理线适配。
+
+### 23.1 实现内容
+
+- **页面**：`IPS/frontend/src/pages/System/Org/index.tsx`（route `/system/org`，菜单「系统管理 → 组织与用户」）+ `services/system.ts`。
+  - 复制能力：组织树（仅绑定到 IPS 的「故检修理线」及其 7 个下级组织 + 观察者只读逻辑）、新增下级组织、编辑组织（名称/状态/描述/上级组织，顶级组织不可改上级、不能移动到自己的下级）、按组织筛选用户、添加人员（自动生成 6 位临时密码并弹窗展示/复制）、编辑用户（姓名/邮箱/手机/状态/组织/角色，超级管理员与范围外用户不可编辑）、角色列表页签。
+  - **移除**：顶部「账号与角色来自 EADAF IAM」信息 Alert；「PCS 权限映射」页签及 `getPermissionMatrix` 请求/矩阵状态。保留加载失败时的错误提示（条件显示）。
+  - 文案适配：`PCS` → `IPS`（如「非本应用组织，IPS 不可编辑」「至少选择一个 IPS 角色」）；角色下拉仅显示 IPS 应用绑定的 8 个 `ips:*` 角色。
+- **BFF**：`IPS/backend/src/routes/system.routes.ts`，挂载 `/api/ips/system`（`authenticate` + `requireIpsPermission('ips:user:manage','update')`）：
+  - `GET /departments/tree`（只返回绑定到 IPS 组织及其下级，含 `app_id/app_code`）；
+  - `POST /departments`、`PUT /departments/:id`（校验父组织在可见范围、非观察者、不能成环、顶级不可改上级）；
+  - `GET /roles`（仅 IPS 应用 `role_ids` 绑定的角色）；
+  - `GET /users`（仅本应用组织用户 + 超级管理员；排除观察者组织/范围外用户）；
+  - `POST /users`（用户名/姓名/组织/角色校验；生成 6 位临时密码；角色须属于应用可绑定角色）；
+  - `PUT /users/:id`（不可编辑超管/范围外用户；支持姓名/邮箱/手机/状态/组织/角色；邮箱/手机传 `null` 可清空）。
+  - 数据源：EADAF 平台内置 IAM API；经 `EADAFClient.builtin()` 用 **IPS 应用令牌**调用；EADAF 业务错误（含 HTTP 200 + body.code=400）正确透传状态码与消息。
+- **EADAF 应用配置**（`org:setup --apply` 幂等写入）：IPS 应用 `builtin_api_scope.permissionCodes` 追加 `authorization:role:list`、`organization:department:create/tree/update`、`user:account:assign_roles/create/get/list/update`；应用 `role_ids` 绑定 8 个 IPS 业务角色（可分配角色范围）。
+- **权限/菜单**：后端接口需 `ips:user:manage`（生产准备技术员/超级管理员直通）；AppLayout 启动时以 `GET /api/ips/system/roles` 探测权限，无权限则隐藏「系统管理」菜单；直接访问 `/system/org` 时 BFF 返回 403 并在页面显示加载失败信息。
+
+### 23.2 验证
+
+- `org:setup -- --apply`：幂等更新 IPS 应用权限码/角色绑定；应用令牌调用 `/api/v1/departments/tree`、`/api/v1/users`、`/api/v1/roles` 均由 403 变为 200。
+- `org:verify`：**PASS**（新增：IPS 应用内置 API 权限/8 角色绑定、组织树仅故检修理线+7 下级、用户 17 个=12 演示+5 超管、角色 8 个、操作员访问 `/system/*` 403、生产准备技术员 200）。
+- 接口实测（生产准备技术员令牌）：新建下级组织 → 新建用户（返回 6 位临时密码）→ 编辑用户（改名/手机号/角色/清空邮箱/停用）→ 查询确认 → 清理临时用户与组织；重复用户名返回 400「用户名已存在」；操作员访问返回 403；临时数据已清理。
+- 前端：`@ips/frontend` typecheck + build 通过；6082 `/system/org` 路由 200；页面源码/转换产物不含顶部 EADAF IAM Alert 与「权限映射」；`AppLayout` 菜单按权限显示；页面 HMR 已生效。
+- 既有回归不受影响：`qa:regression` 38/38、`qa:craft-regression` 37/37、`demo:verify` PASS（本轮页面改动后再复核）。
+
+### 23.3 说明/边界
+
+- 页面复刻了 naili 的「组织与用户 + 角色列表」；按用户要求未显示权限矩阵；角色权限仍在 EADAF 控制台/`ipsOrgModel.ts` + `org:setup` 维护。
+- 新建用户沿用 EADAF 规则 `must_change_password=true`（首次登录需改密）；与演示账号（已清该标记）不同，属预期。
+- 未实现组织/用户删除（与 naili `/system/org` 一致：删除仍在 EADAF 控制台执行）；未实现密码重置按钮（EADAF 控制台/后续可加）。
+- 新建用户需至少选择一个 IPS 角色；角色可选范围 = IPS 应用「可绑定角色」（当前 8 个 `ips:*`）。修改应用可绑定角色请在 EADAF 控制台或扩展 `org:setup`。

@@ -1,0 +1,376 @@
+.map-error {
+  padding: 8px 12px;
+  color: #cf1322;
+  font-size: 12px;
+  background: #fff2f0;
+  border: 1px solid #ffccc7;
+  border-radius: 6px;
+}
+
+/* ---------- KPI ---------- */
+.map-kpis {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.map-kpi {
+  padding: 8px 12px;
+  background: linear-gradient(180deg, #f7fbff, #ffffff);
+  border: 1px solid #e6f0fa;
+  border-radius: 8px;
+
+  &__label {
+    font-size: 12px;
+    color: rgba(0, 0, 0, 0.45);
+  }
+
+  &__value {
+    margin-top: 4px;
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1.15;
+    color: #1f2d3d;
+    font-variant-numeric: tabular-nums;
+
+    small {
+      margin-left: 3px;
+      font-size: 11px;
+      font-weight: 400;
+      color: rgba(0, 0, 0, 0.45);
+    }
+  }
+
+  &__planned {
+    font-size: 18px;
+    font-weight: 500;
+    color: rgba(0, 0, 0, 0.38);
+  }
+
+  &__sub {
+    margin-top: 2px;
+    overflow: hidden;
+    font-size: 11px;
+    color: rgba(0, 0, 0, 0.45);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* ---------- 布局 ---------- */
+.map-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+  align-items: start;
+}
+
+.map-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #595959;
+
+  &::before {
+    width: 3px;
+    height: 12px;
+    content: '';
+    background: #1677ff;
+    border-radius: 2px;
+  }
+}
+
+/* ---------- 主流程 ---------- */
+.map-flow {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  margin-bottom: 14px;
+}
+
+.map-flow__item {
+  display: flex;
+  flex: 1;
+  align-items: stretch;
+  min-width: 0;
+
+  &:first-child .map-stage {
+    border-radius: 10px;
+  }
+}
+
+.map-flow__arrow {
+  display: flex;
+  flex: 0 0 22px;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  color: #bfbfbf;
+}
+
+.map-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  background: linear-gradient(180deg, #fafcff, #ffffff);
+  border: 1px solid #e6f0fa;
+  border-top: 3px solid var(--stage-color, #1677ff);
+  border-radius: 10px;
+  transition: box-shadow 0.18s ease;
+
+  &.is-call {
+    border-color: #ffccc7;
+    border-top-color: var(--stage-color, #1677ff);
+    background: linear-gradient(180deg, #fff7f6, #ffffff);
+  }
+}
+
+.map-stage__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.map-stage__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #262626;
+}
+
+.map-stage__meta {
+  margin-left: auto;
+  overflow: hidden;
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.4);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-stage__call {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  font-size: 10.5px;
+  color: #cf1322;
+  background: #fff1f0;
+  border: 1px solid #ffccc7;
+  border-radius: 999px;
+}
+
+.map-stage__stations {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ---------- 工位块 ---------- */
+.map-station {
+  padding: 8px;
+  background: #fff;
+  border: 1px solid #eef2f7;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+
+  &:hover {
+    border-color: #91caff;
+    box-shadow: 0 2px 8px rgba(22, 119, 255, 0.12);
+  }
+
+  &.is-busy {
+    box-shadow: inset 3px 0 0 #1677ff;
+  }
+
+  &.is-call {
+    background: #fff7f6;
+    border-color: #ffccc7;
+
+    &:hover {
+      border-color: #ff7875;
+    }
+  }
+
+  &.is-off {
+    background: #fafafa;
+    cursor: not-allowed;
+    opacity: 0.65;
+
+    &:hover {
+      border-color: #eef2f7;
+      box-shadow: none;
+    }
+  }
+
+  &__head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  &__no {
+    flex: 0 0 auto;
+    font-family: 'Cascadia Mono', Consolas, monospace;
+    font-size: 12px;
+    font-weight: 600;
+    color: #1f2d3d;
+  }
+
+  &__name {
+    overflow: hidden;
+    font-size: 11px;
+    color: rgba(0, 0, 0, 0.45);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+    font-size: 11px;
+    color: rgba(0, 0, 0, 0.55);
+
+    b {
+      font-weight: 600;
+      color: #1677ff;
+    }
+  }
+
+  &__call {
+    color: #cf1322;
+  }
+
+  &__off {
+    color: rgba(0, 0, 0, 0.35);
+  }
+
+  &__cards {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 6px;
+  }
+
+  &__idle {
+    font-size: 11px;
+    color: #a8c7a8;
+  }
+}
+
+.map-chip {
+  max-width: 100%;
+  padding: 0 5px;
+  overflow: hidden;
+  font-size: 10.5px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: #f7fbff;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+}
+
+.map-more {
+  align-self: center;
+  font-size: 10.5px;
+  color: rgba(0, 0, 0, 0.4);
+}
+
+/* ---------- 辅助区 ---------- */
+.map-support {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* ---------- 右侧异常 ---------- */
+.map-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.map-issue {
+  & + & {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px dashed #f0f0f0;
+  }
+
+  &__title {
+    margin-bottom: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #595959;
+  }
+
+  &__row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0;
+    font-size: 12px;
+    color: rgba(0, 0, 0, 0.75);
+
+    i {
+      flex: 0 0 6px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+
+      &.is-sent {
+        background: #ff4d4f;
+      }
+
+      &.is-accepted {
+        background: #faad14;
+      }
+    }
+  }
+
+  &__main {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    b {
+      font-weight: 600;
+      color: #1f2d3d;
+    }
+  }
+
+  &__time {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: rgba(0, 0, 0, 0.4);
+  }
+
+  &__empty {
+    padding: 6px 0;
+    font-size: 12px;
+    color: rgba(0, 0, 0, 0.35);
+  }
+}
+
+@media (max-width: 1500px) {
+  .map-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .map-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .map-support {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

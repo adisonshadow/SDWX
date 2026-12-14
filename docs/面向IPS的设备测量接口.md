@@ -3,7 +3,7 @@
 
 | 项    | 内容                               |
 | ---- | -------------------------------- |
-| 文档版本 | v1.0                             |
+| 文档版本 | v1.1（2026-11-23：补条码扫描枪与静默任务，按实现校正任务模式与错误码，`standardRevision` 示例同步为 2026-11-23） |
 | 日期   | 2026-10-10                       |
 | 读者   | IPS、测量工位适配程序                     |
 | 部署位置 | 测量工位 PC 上的无界面适配程序                |
@@ -14,7 +14,7 @@
 
 IPS 直接向测量工位上的适配程序发起测量，不经过故检修理线管理系统，也不经过工位业务客户端。适配程序本期没有界面。操作员在设备本体上完成测量并确认，程序拿到确认后的结果，再按已注册的回调地址把结果交回 IPS。
 
-本期约定五种设备。接口里的设备类型只用下表的英文 `deviceType`，不写品牌和型号。换品牌、换型号时，`deviceType` 不变；工位机内部把设备原始参数重新映射到《标准测量参数》，该映射不提供给 IPS。
+本期约定六种设备（其中数字测量千分尺只定义参数、尚未实现采集）。接口里的设备类型只用下表的英文 `deviceType`，不写品牌和型号。换品牌、换型号时，`deviceType` 不变；工位机内部把设备原始参数重新映射到《标准测量参数》，该映射不提供给 IPS。
 
 ---
 
@@ -27,8 +27,9 @@ IPS 直接向测量工位上的适配程序发起测量，不经过故检修理�
 | --------- | -------------------- |
 | 内窥镜       | `endoscope`          |
 | 手持式三坐标测量仪 | `handheld_cmm`       |
-| 数字测量千分尺   | `digital_micrometer` |
+| 数字测量千分尺   | `digital_micrometer`（仅定义参数，未实现采集） |
 | 拍照相机      | `camera`             |
+| 条码扫描枪     | `barcode`            |
 | 挠度工装测量仪   | `deflection_gauge`   |
 
 
@@ -170,7 +171,7 @@ POST http://192.168.3.133:3133/api/measurement/tasks
 | ---- | ------------ |
 | 200  | 成功           |
 | 400  | 报文不符合本文约定    |
-| 409  | 该设备类型已有未完成任务 |
+| 409  | `taskId` 与未结束的任务重复 |
 | 500  | 适配程序内部错误     |
 
 
@@ -180,7 +181,7 @@ POST http://192.168.3.133:3133/api/measurement/tasks
 
 工位机进程退出后，内存中尚未回调的任务随之消失，不会补发。IPS 按自己持有的 `taskId` 决定是否重新发起。
 
-同一设备类型同时只允许一个未完成任务。已有未完成任务时，新的发起请求返回 `409`，错误码 `DEVICE_BUSY`。内存中已有相同 `taskId` 时返回 `409`，错误码 `TASK_DUPLICATED`。
+程序默认**覆盖模式**：同一设备类型同一时间只保留一个待处理任务，新的发起请求会替换尚未提交的旧任务，并把它标记为被取代（不会回调）；可在设置里切**队列模式**（保留多条，操作员可切换任务），或用环境变量 `MEASUREMENT_PROCESS_MODE=queue|overwrite` 临时覆盖。静默条码任务单独存放，不受替换影响。内存中已有相同 `taskId` 时返回 `409`，错误码 `TASK_DUPLICATED`。
 
 ---
 
@@ -307,13 +308,13 @@ HTTP `200`。此时任务已被接受并放入内存，测量尚未完成。响�
 | 400  | TASK_ID_EMPTY           | `taskId` 缺失或为空字符串        |
 | 400  | CALLBACK_NOT_REGISTERED | 还没有回调地址                  |
 | 400  | DEVICE_TYPE_UNKNOWN     | `deviceType` 不在《标准测量参数》中 |
-| 400  | DEVICE_TYPE_UNSUPPORTED | 标准里有该类型，本机没有驱动或内部映射      |
 | 400  | PARAMS_EMPTY            | `params` 缺失或为空数组         |
 | 400  | PARAM_UNKNOWN           | 某个 `code` 不属于该设备的标准测量参数  |
 | 400  | PARAM_DUPLICATED        | 同一请求中 `code` 重复          |
-| 400  | PARAM_UNSUPPORTED       | 参数已在标准中，本机映射还不能采集该编码     |
-| 409  | DEVICE_BUSY             | 该设备类型仍有未完成任务             |
-| 409  | TASK_DUPLICATED         | 内存中已有相同 `taskId`         |
+| 400  | SILENT_INVALID          | `silent` 不是布尔值            |
+| 400  | SILENT_UNSUPPORTED      | 静默模式用在了条码以外的设备上          |
+| 400  | BAD_REQUEST             | 报文不是 JSON 对象，或 `requirement`/`context` 不是对象 |
+| 409  | TASK_DUPLICATED         | `taskId` 与内存中未结束的任务重复 |
 
 
 设备暂时连不上、测量过程失败、操作员放弃、等待确认超时，都不在这里返回。任务已经接受，结果由回调给出。
@@ -339,7 +340,7 @@ IPS 返回 HTTP `2xx` 即视为送达。正文 IPS 可自行定义，适配程�
 {
   "taskId": "018f1a2b-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
   "deviceType": "handheld_cmm",
-  "standardRevision": "2026-10-10",
+  "standardRevision": "2026-11-23",
   "status": "completed",
   "acceptedAt": "2026-10-10T13:05:00+08:00",
   "completedAt": "2026-10-10T13:27:41+08:00",
@@ -386,7 +387,7 @@ IPS 返回 HTTP `2xx` 即视为送达。正文 IPS 可自行定义，适配程�
 {
   "taskId": "018f1a2b-3c4d-7e5f-8a9b-0c1d2e3f4a5b",
   "deviceType": "handheld_cmm",
-  "standardRevision": "2026-10-10",
+  "standardRevision": "2026-11-23",
   "status": "failed",
   "acceptedAt": "2026-10-10T13:05:00+08:00",
   "completedAt": "2026-10-10T13:35:00+08:00",
@@ -420,7 +421,7 @@ IPS 返回 HTTP `2xx` 即视为送达。正文 IPS 可自行定义，适配程�
 | ---------------- | ------------- | --------------------------------- |
 | taskId           | string        | IPS 发起时传入的任务号，原样带回                |
 | deviceType       | string        | 与请求一致                             |
-| standardRevision | string        | 任务接受时《标准测量参数》的文档版本                |
+| standardRevision | string        | 适配程序当前加载的《标准测量参数》版本（即回调时使用的版本） |
 | status           | string        | `completed` 或 `failed`            |
 | acceptedAt       | string        | 任务接受时间                            |
 | completedAt      | string        | 得到最终结果的时间                         |
@@ -463,19 +464,20 @@ IPS 返回 HTTP `2xx` 即视为送达。正文 IPS 可自行定义，适配程�
 | contentBase64 | string | 是   | 文件内容的 Base64，不含 `data:` 前缀 |
 
 
-拍照相机的全貌照片、局部照片，以及标准中其他 `image` 参数，单个结果项示例：
+拍照相机的照片，以及标准中其他 `image` 参数，单个结果项示例（相机照片可再带 `description`）：
 
 ```json
 {
-  "code": "overview",
-  "name": "全貌照片",
+  "code": "photo",
+  "name": "照片",
   "valueType": "image",
   "unit": null,
   "value": [
     {
       "mimeType": "image/jpeg",
-      "fileName": "bore-1.jpg",
-      "contentBase64": "/9j/4AAQSkZJRg..."
+      "fileName": "shot-20261123-141500-123.mark.jpg",
+      "contentBase64": "/9j/4AAQSkZJRg...",
+      "description": "内筒下段镀层剥落 3 处，最大 8mm×4mm"
     }
   ],
   "requirement": null
@@ -497,7 +499,7 @@ GET http://192.168.3.133:3133/api/measurement/health
 ```json
 {
   "status": "ok",
-  "standardRevision": "2026-10-10"
+  "standardRevision": "2026-11-23"
 }
 ```
 
@@ -593,7 +595,7 @@ GET http://192.168.3.133:3133/api/measurement/logs?limit=200
 
 ---
 
-## 9. 五种设备怎么落在同一接口上
+## 9. 六种设备怎么落在同一接口上
 
 发起报文和回调报文的形状不变。差异只在《标准测量参数》里的参数个数和 `valueType`。
 
@@ -637,7 +639,7 @@ GET http://192.168.3.133:3133/api/measurement/logs?limit=200
 
 ## 10. 参数变化时怎么处理
 
-接口路径和报文字段不变。IPS 不调用接口修改参数。我方修订《标准测量参数》并发给 IPS，同时更新工位机上的标准参数和内部映射。IPS 按新文档里的 `code` 发起。已经接受、尚未回调的任务，仍按接受时的那一版参数回传，`standardRevision` 标明版本。
+接口路径和报文字段不变。IPS 不调用接口修改参数。我方修订《标准测量参数》并发给 IPS，同时更新工位机上的标准参数和内部映射。IPS 按新文档里的 `code` 发起。适配程序在启动时加载标准参数，回调里的 `name`/`valueType`/`unit` 取当前加载的版本，`standardRevision` 标明版本；建议升级标准参数前先等当前任务结束。
 
 例如日后手持式三坐标增加椭圆度，新版本文档会把 `version` 改为新版本号，并增加 `ellipticity`（number，mm）。此后的请求在 `params` 中加入 `{ "code": "ellipticity", "requirement": { "upper": 0.02 } }`。内窥镜日后增加录像时，文档中会增加 `video`，需要录像的测量再把该项放入 `params`。
 
@@ -652,7 +654,7 @@ GET http://192.168.3.133:3133/api/measurement/logs?limit=200
 3. 本期程序没有界面。操作员在设备自己的面板或既有操作方式上完成测量并确认。程序只取确认后的那一组结果，再按标准参数编码组装回调。
 4. 结果齐套后组回调报文并 POST，报文中的 `taskId` 与内存中 IPS 传入的值相同。失败、断开、超时同样只回调一次，`status` 为 `failed`。
 5. 回调得到 `2xx`，或重试耗尽之后，从内存删除这笔任务，并写入一条调试日志。该设备类型随后可以接受下一笔。发起被拒绝时同样写一条日志。日志只保留最近 1000 条。
-6. 品牌、型号、串口、网口、协议模板只存在于本机驱动和内部映射中。更换同类型设备的品牌或型号时，我方改映射和驱动，《标准测量参数》和 IPS 接口不变。标准里已有、但本机映射还不能采集的参数，发起时返回 `PARAM_UNSUPPORTED`，任务不进入内存。映射接上该参数之后，同一发起报文即可使用。
+6. 品牌、型号、串口、网口、协议模板只存在于本机驱动和内部映射中。更换同类型设备的品牌或型号时，我方改映射和驱动，《标准测量参数》和 IPS 接口不变。标准里已有、但本机映射还不能采集的参数，发起时仍会被接受，只是该项一直保持未采集（提交时 `value` 为 `null`）；映射接上该参数之后，同一发起报文即可采集。
 
 ---
 

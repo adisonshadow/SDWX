@@ -145,6 +145,7 @@ export function mapWorkCard(row: Row): WorkCard {
     station_type: text(row.stationType) ?? '',
     wbs_node_id: text(row.wbsNodeId),
     operation_instance_id: text(row.operationInstanceId),
+    workshop_order_id: text(row.workshopOrderId),
     status: fromCardStatus(row.status),
     accept_operator_name: text(row.acceptOperatorName),
     accept_time: text(row.acceptedAt),
@@ -239,6 +240,7 @@ export function mapStepInstance(row: Row, _workCardId?: string, wbsNodeId?: stri
     step_name: text(row.name) ?? stepNo ?? '',
     wbs_node_id: wbsNodeId,
     process_step_id: text(row.processStepId),
+    is_inspection_point: row.isInspectionPoint === true,
     operation_content: text(row.name),
     quality_standard: text(row.inspectionResult) === 'PENDING' ? undefined : text(row.inspectionResult),
     sort_order: Number(stepNo?.replace(/\D/g, '')) || 0,
@@ -253,7 +255,8 @@ export function mapWorkstation(row: Row): Workstation {
     id: text(row.id),
     station_code: text(row.stationNo) ?? '',
     station_name: text(row.name) ?? '',
-    station_type: (text(row.stationType) ?? text(row.areaType) ?? 'sorting') as Workstation['station_type'],
+    // stationType 非五类/为空时归入「专机工位」（special），不再回退到 areaType（如 FAULT_REPAIR 非 OPWeb 工位类型）
+    station_type: ((text(row.stationType) || 'special') as Workstation['station_type']),
     line_zone: text(row.lineZone),
     measurement_host: text(row.measurementHost),
     measurement_port: num(row.measurementPort),
@@ -341,6 +344,15 @@ export function toWbs(body: Partial<WbsNode>, creating: boolean): Row {
 }
 
 export function mapPart(row: Row): WorkCardPart {
+  // EADAF 枚举为 PENDING/REPAIRED/SCRAPPED/COMPLETED/PROCESSING；历史演示数据为小写 pending/done；
+  // 前端统一用小写 pending/checking/done
+  const rawStatus = (text(row.status) ?? 'pending').toLowerCase();
+  const status: WorkCardPart['status'] =
+    rawStatus === 'processing' || rawStatus === 'checking'
+      ? 'checking'
+      : rawStatus === 'completed' || rawStatus === 'done' || rawStatus === 'repaired' || rawStatus === 'scrapped'
+        ? 'done'
+        : 'pending';
   return {
     id: text(row.id),
     work_card_id: text(row.workCardId) ?? '',
@@ -349,7 +361,7 @@ export function mapPart(row: Row): WorkCardPart {
     model: text(row.model),
     barcode: text(row.barcode),
     quantity: num(row.quantity) ?? 1,
-    status: (text(row.status) ?? 'pending') as WorkCardPart['status'],
+    status,
     disposal_result: text(row.disposalResult) as WorkCardPart['disposal_result'],
     suggested_disposal: text(row.suggestedDisposal),
     category: text(row.category),
@@ -363,6 +375,20 @@ export function mapPart(row: Row): WorkCardPart {
 }
 
 export function toPart(body: Partial<WorkCardPart>): Row {
+  // 写回 EADAF 时归一为大写枚举（历史小写数据 PATCH 时也转为合法枚举）
+  const rawStatus = body.status ? String(body.status).toLowerCase() : undefined;
+  const status =
+    rawStatus === 'pending'
+      ? 'PENDING'
+      : rawStatus === 'checking' || rawStatus === 'processing'
+        ? 'PROCESSING'
+        : rawStatus === 'done' || rawStatus === 'completed'
+          ? 'COMPLETED'
+          : rawStatus === 'repaired'
+            ? 'REPAIRED'
+            : rawStatus === 'scrapped'
+              ? 'SCRAPPED'
+              : body.status;
   return compact({
     workCardId: body.work_card_id,
     partCode: body.part_code,
@@ -370,7 +396,7 @@ export function toPart(body: Partial<WorkCardPart>): Row {
     model: body.model,
     barcode: body.barcode,
     quantity: body.quantity,
-    status: body.status,
+    status,
     disposalResult: body.disposal_result,
     suggestedDisposal: body.suggested_disposal,
     category: body.category,

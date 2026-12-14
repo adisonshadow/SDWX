@@ -1,4 +1,4 @@
-﻿# 测量适配程序
+# 测量适配程序
 
 Win7 及以上的本机测量适配程序，监听 `3133`，按 IPS 设备测量接口接收任务并在右下角面板展示。任务只放内存。回调地址、处理模式、模拟采集和日志路径会记住，进程重启后仍在。
 
@@ -296,6 +296,6 @@ USB 接入的 UVC 摄像头（例如 `C2CMOS05100KPA`，5MP）走 Windows 自带
 
 ## 安装包
 
-`installer/setup.iss` 用 Inno Setup 编译，产物是 `dist/MeasurementAdapter-1.2.0-setup.exe`。安装包要求 Windows 7 SP1 及以上、能运行 64 位程序的系统。安装到 `Program Files\SDWX\测量适配程序`，带开始菜单快捷方式，并放行 TCP 3133 入站。不默认开机自启动。再次安装会更新程序；`callback.json`、`config.json` 和日志不会被覆盖或删除。`standard-params.json` 在内容有变化时更新，旧文件备份成程序旁的 `standard-params.json.bak`，内容相同时不动。
+`installer/setup.iss` 用 Inno Setup 编译，产物是 `dist/MeasurementAdapter-1.3.0-setup.exe`。安装包要求 Windows 7 SP1 及以上、能运行 64 位程序的系统。安装到 `Program Files\SDWX\测量适配程序`，带开始菜单快捷方式，并放行 TCP 3133 入站。不默认开机自启动。再次安装会更新程序；`callback.json`、`config.json` 和日志不会被覆盖或删除。`standard-params.json` 在内容有变化时更新，旧文件备份成程序旁的 `standard-params.json.bak`，内容相同时不动。
 
 安装包会把 `third_party\platform-tools` 一并放到 `{app}\platform-tools`。Windows 7 上改放 `third_party\platform-tools-win7`（ADB 34.0.4 + UCRT 运行库），安装完成后提示已自动安装兼容组件；Windows 8 及以上仍是最新版。程序首次运行再复制到用户目录，优先从用户目录运行 ADB，升级时不会因为 ADB 服务占用文件而失败。卸载不会删除 `%LOCALAPPDATA%\SDWX\platform-tools` 和程序旁的 `endoscope` 日志。

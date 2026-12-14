@@ -8,6 +8,7 @@ import {
   ProFormDigit,
   ProFormInstance,
   ProFormSelect,
+  ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
 import { Alert, Button, Card, Space, Table, Tag } from 'antd';
@@ -80,6 +81,8 @@ export default function NonRoutineCreate() {
       workstationId: String(values.workstationId),
       priority: (values.priority as 'NON_ROUTINE' | 'URGENT') || 'NON_ROUTINE',
       pipelineOrder: values.pipelineOrder ? Number(values.pipelineOrder) : 1,
+      operationName: values.operationName ? String(values.operationName) : undefined,
+      standardHours: values.standardHours ? Number(values.standardHours) : undefined,
       remark: values.remark ? String(values.remark) : undefined,
     };
 
@@ -149,7 +152,7 @@ export default function NonRoutineCreate() {
           type="info"
           showIcon
           style={{ marginBottom: 16 }}
-          message="非例行工卡将以「待接受」状态插入指定工位管道位置；低优先级工卡顺延由排产引擎处理。"
+          message="非例行工卡将以「待接受」状态插入指定工位管道位置，并在单台计划 WBS 的「1.09 异常返工/追加排故」分支生成独立任务（新建独立工序实例，不复用参照工序）；低优先级工卡顺延由排产引擎处理。"
         />
 
         <ProForm
@@ -192,8 +195,9 @@ export default function NonRoutineCreate() {
 
             <ProFormSelect
               name="operationInstanceId"
-              label="工序实例"
-              rules={[{ required: true, message: '请选择工序实例' }]}
+              label="参照工序实例"
+              rules={[{ required: true, message: '请选择参照工序实例' }]}
+              extra="非例行会新建独立工序实例（复制该工序的标准工序），关联到 1.09 异常返工 WBS 分支"
               dependencies={['workshopOrderId']}
               request={async (params) => {
                 const orderId = params.workshopOrderId as string | undefined;
@@ -234,6 +238,23 @@ export default function NonRoutineCreate() {
                 return opts;
               }}
               fieldProps={{ showSearch: true, optionFilterProp: 'label' }}
+            />
+
+            <ProFormText
+              name="operationName"
+              label="非例行工序名称"
+              placeholder="留空则沿用参照工序名称 +（非例行）"
+              fieldProps={{ maxLength: 120 }}
+            />
+
+            <ProFormDigit
+              name="standardHours"
+              label="预计工时（h）"
+              min={0.5}
+              max={720}
+              initialValue={4}
+              fieldProps={{ precision: 2 }}
+              extra="默认 4h；同步工卡/WBS 预计工时。非例行属直接插单，不预占计划时段（可在 WBS 调整时段/工时）"
             />
 
             <ProFormSelect

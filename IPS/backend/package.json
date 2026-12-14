@@ -16,7 +16,20 @@
     "seed:h41-multistep": "tsx src/scripts/seed-h41-multistep.ts",
     "demo:verify": "tsx src/scripts/verify-demo.ts",
     "cleanup:invalid": "tsx src/scripts/cleanup-invalid-data.ts",
-    "schema:meta": "node scripts/gen-schema-meta.mjs"
+    "schema:meta": "node scripts/gen-schema-meta.mjs",
+    "fields:meta": "node scripts/gen-entity-fields.mjs",
+    "model:provision": "tsx src/scripts/provision-material-bom-model.ts",
+    "model:sync-ifaces": "tsx src/scripts/sync-service-interfaces.ts",
+    "migrate:material-bom": "tsx src/scripts/migrate-material-bom-model.ts",
+    "seed:gantt": "tsx src/scripts/seed-gantt.ts",
+    "wbs:backfill": "tsx src/scripts/backfill-wbs-hierarchy.ts",
+    "org:setup": "tsx src/scripts/setup-org-roles.ts",
+    "org:verify": "tsx src/scripts/verify-org-roles.ts",
+    "model:factory-order": "tsx src/scripts/provision-factory-order-model.ts",
+    "sim:pcs-flow": "node scripts/simulate-pcs-flow.mjs",
+    "sim:craft-flow": "node scripts/simulate-craft-flow.mjs",
+    "qa:regression": "node scripts/qa-regression.mjs",
+    "qa:craft-regression": "node scripts/qa-craft-regression.mjs"
   },
   "dependencies": {
     "@fmms/shared": "link:../../packages/shared",

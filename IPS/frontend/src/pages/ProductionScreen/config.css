@@ -1,0 +1,164 @@
+/* 生产大屏配置页（预览卡片） */
+
+.ips-screen-config-field {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.ips-screen-config-field > span {
+  color: rgba(0, 0, 0, 0.65);
+}
+
+.ips-screen-config-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ips-screen-config-sections label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.ips-screen-config-sections label > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.45;
+}
+
+.ips-screen-config-preview {
+  position: relative;
+  padding: 16px 16px 12px;
+  overflow: hidden;
+  color: #d7ecf7;
+  background: radial-gradient(120% 90% at 50% 0%, #0a2b43 0%, #041524 70%, #020b14 100%);
+  border: 1px solid rgba(86, 183, 231, 0.28);
+  border-radius: 10px;
+}
+
+.ips-screen-config-preview::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(86, 183, 231, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(86, 183, 231, 0.06) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(120% 100% at 50% 0%, #000 30%, transparent 90%);
+  pointer-events: none;
+}
+
+.ips-screen-config-preview-head {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  justify-content: center;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid rgba(86, 183, 231, 0.18);
+}
+
+/* 副标题留空时主标题单独居中，和 Logo 一样有 42px 行高 */
+.ips-screen-config-preview-head.is-single {
+  min-height: 42px;
+  padding-bottom: 8px;
+}
+
+.ips-screen-config-preview-head strong {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 1.6px;
+  color: #eaf7ff;
+  text-shadow: 0 0 14px rgba(87, 230, 255, 0.35);
+}
+
+.ips-screen-config-preview-head span {
+  font-size: 11px;
+  letter-spacing: 1.4px;
+  color: #7faec8;
+}
+
+.ips-screen-config-preview-kpis {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ips-screen-config-preview-kpis > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  background: rgba(9, 40, 62, 0.85);
+  border: 1px solid rgba(86, 183, 231, 0.2);
+  border-radius: 6px;
+}
+
+.ips-screen-config-preview-kpis span {
+  font-size: 10.5px;
+  color: #7faec8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ips-screen-config-preview-kpis b {
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+  color: #57e6ff;
+}
+
+.ips-screen-config-preview-modules {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.ips-screen-config-preview-modules i {
+  font-style: normal;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  color: #a9d8ea;
+  border: 1px solid rgba(86, 183, 231, 0.25);
+  border-radius: 999px;
+  background: rgba(86, 183, 231, 0.08);
+}
+
+.ips-screen-config-preview-empty {
+  padding: 18px 0;
+  text-align: center;
+  font-size: 11px;
+  color: #7faec8;
+}
+
+.ips-screen-config-preview-ticker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(86, 183, 231, 0.16);
+  font-size: 10.5px;
+  letter-spacing: 0.6px;
+  color: #7faec8;
+}
+
+.ips-screen-config-preview-ticker b {
+  padding: 0 5px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  color: #031a2d;
+  border-radius: 3px;
+  background: #57e6ff;
+}

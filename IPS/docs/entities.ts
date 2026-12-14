@@ -24,6 +24,8 @@ import {
   InspectionResultEnum,
   KitDimensionEnum,
   MaterialNodeTypeEnum,
+  MaterialSubstitutionTypeEnum,
+  MaterialTagGroupEnum,
   OperationCategoryEnum,
   OutsourcingStatusEnum,
   RepairMethodEnum,
@@ -105,11 +107,131 @@ export class Material extends IpsBaseEntity {
   @Column({ type: 'varchar', length: 64 })
   materialNo!: string;
 
+  /** 兼容列：由标签派生写回（新数据勿直接编辑） */
   @Column({ ...adbEnumColumn(MaterialNodeTypeEnum.code, { comment: '物料类型' }) } as any)
   nodeType!: string;
 
   @Column({ type: 'boolean', default: false, comment: '是否独立修理项' })
   independentRepair!: boolean;
+
+  @Column({ type: 'varchar', length: 128, nullable: true, comment: '规格' })
+  spec?: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true, comment: '型号/图号' })
+  modelNo?: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true, comment: '行业统一编码' })
+  industryCode?: string | null;
+
+  @Column({ type: 'varchar', length: 128, nullable: true, comment: '生产单位' })
+  manufacturer?: string | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true, comment: '计量单位' })
+  unit?: string | null;
+
+  @Column({ type: 'text', nullable: true, comment: '标签编码串（逗号分隔）' })
+  tagCodes?: string | null;
+
+  @Column({ type: 'uuid', nullable: true, comment: '所属物料族' })
+  seriesId?: string | null;
+
+  @Column({ type: 'boolean', nullable: true, comment: '是否启用' })
+  enabled?: boolean | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true, comment: '委外属性' })
+  outsourceType?: string | null;
+
+  @Column({ type: 'varchar', length: 128, nullable: true, comment: '默认委外方' })
+  outsourceParty?: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true, comment: '默认货位' })
+  binCode?: string | null;
+}
+
+/** ips:master:MaterialTag 物料标签字典 */
+@Entity({ name: 'ips_master_material_tag' })
+export class MaterialTag extends IpsBaseEntity {
+  static readonly code = 'ips:master:MaterialTag';
+
+  @Index({ unique: true })
+  @Column({ type: 'varchar', length: 64 })
+  tagCode!: string;
+
+  @Column({ type: 'varchar', length: 128 })
+  tagName!: string;
+
+  @Column({ ...adbEnumColumn(MaterialTagGroupEnum.code, { comment: '标签分组' }) } as any)
+  tagGroup?: string | null;
+
+  @Column({ type: 'boolean', default: false, comment: '组内互斥' })
+  exclusive?: boolean | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true, comment: '颜色' })
+  color?: string | null;
+
+  @Column({ type: 'int', nullable: true, comment: '排序' })
+  sortOrder?: number | null;
+
+  @Column({ type: 'boolean', nullable: true, comment: '是否启用' })
+  enabled?: boolean | null;
+}
+
+/** ips:master:MaterialSeries 物料族（同一件的不同型号） */
+@Entity({ name: 'ips_master_material_series' })
+export class MaterialSeries extends IpsBaseEntity {
+  static readonly code = 'ips:master:MaterialSeries';
+
+  @Index({ unique: true })
+  @Column({ type: 'varchar', length: 64 })
+  seriesCode!: string;
+
+  @Column({ type: 'varchar', length: 128, nullable: true })
+  seriesName?: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true, comment: '基础件号' })
+  baseNo?: string | null;
+
+  @Column({ type: 'varchar', length: 32, nullable: true, comment: '归类' })
+  category?: string | null;
+
+  @Column({ type: 'boolean', nullable: true })
+  enabled?: boolean | null;
+}
+
+/** ips:master:MaterialSubstitution 物料替代/互换关系 */
+@Entity({ name: 'ips_master_material_substitution' })
+export class MaterialSubstitution extends IpsBaseEntity {
+  static readonly code = 'ips:master:MaterialSubstitution';
+
+  @Column({ type: 'varchar', length: 64 })
+  substitutionNo!: string;
+
+  @Column({ type: 'uuid' })
+  fromMaterialId!: string;
+
+  @Column({ type: 'uuid' })
+  toMaterialId!: string;
+
+  @Column({ ...adbEnumColumn(MaterialSubstitutionTypeEnum.code, { comment: '关系类型' }) } as any)
+  relationType!: string;
+
+  @Column({ type: 'varchar', length: 64, nullable: true, comment: '适用机型' })
+  scopeModel?: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true, comment: '适用批架次' })
+  scopeBatch?: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true, comment: '生效日期' })
+  effectiveFrom?: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true, comment: '失效日期' })
+  effectiveTo?: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true, comment: '依据/审批文号' })
+  approvalNo?: string | null;
+
+  @Column({ type: 'boolean', nullable: true })
+  enabled?: boolean | null;
 }
 
 /** ips:master:Workstation */
@@ -286,11 +408,11 @@ export class ProcessOperationMaterial extends IpsBaseEntity {
   @Column({ type: 'decimal', precision: 12, scale: 4, default: 1 })
   quantity!: string;
 
-  @Column({ type: 'boolean', default: false, comment: '是否协作件/委外件' })
-  isCollaboration!: boolean;
-
   @Column({ type: 'boolean', default: true, comment: '是否参与齐套校验' })
   kitCheck!: boolean;
+
+  @Column({ type: 'varchar', length: 16, nullable: true, comment: '计量单位' })
+  unit?: string | null;
 }
 
 /** ips:process:BopScheme */
@@ -407,6 +529,12 @@ export class BomScheme extends IpsBaseEntity {
   @Column({ ...adbEnumColumn(VersionStatusEnum.code, { default: 'DRAFT' }) } as any)
   versionStatus!: string;
 
+  @Column({ type: 'varchar', length: 64, nullable: true, comment: '方案编码（唯一）' })
+  bomNo?: string | null;
+
+  @Column({ type: 'uuid', nullable: true, comment: '适用主体物料（根节点物料）' })
+  rootMaterialId?: string | null;
+
   @OneToMany(() => BomSchemeNode, (n) => n.bomScheme)
   nodes?: BomSchemeNode[];
 }
@@ -437,6 +565,24 @@ export class BomSchemeNode extends IpsBaseEntity {
   @Column({ type: 'decimal', precision: 12, scale: 4, default: 1 })
   quantity!: string;
 
+  @Column({ type: 'varchar', length: 16, nullable: true, comment: '节点种类' })
+  nodeKind?: string | null;
+
+  @Column({ type: 'uuid', nullable: true, comment: '引用方案（REF）' })
+  refBomSchemeId?: string | null;
+
+  @Column({ type: 'uuid', nullable: true, comment: '引用节点（REF）' })
+  refBomNodeId?: string | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true, comment: '用量单位' })
+  unit?: string | null;
+
+  @Column({ type: 'int', nullable: true, comment: '同级排序' })
+  sortOrder?: number | null;
+
+  @Column({ type: 'varchar', length: 128, nullable: true, comment: '生产单位覆盖' })
+  sourceManufacturer?: string | null;
+
   @TreeParent()
   parent?: BomSchemeNode | null;
 
@@ -459,6 +605,27 @@ export class FactoryOrder extends IpsBaseEntity {
 
   @Column({ type: 'varchar', length: 128, nullable: true, comment: '飞机相关标识' })
   aircraftRef?: string | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true, comment: '来源：MES/PCS/MANUAL' })
+  source?: string | null;
+
+  @Column({ type: 'varchar', length: 128, nullable: true, comment: '型号' })
+  model?: string | null;
+
+  @Column({ type: 'varchar', length: 128, nullable: true, comment: '履历本编号（旧版/同步兼容）' })
+  historyBookNo?: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true, comment: '质量履历本文件（对象存储 id）' })
+  historyBookObjectId?: string | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true, comment: '质量履历本文件名' })
+  historyBookFileName?: string | null;
+
+  @Column({ type: 'text', nullable: true, comment: '扩展信息（JSON）' })
+  extInfo?: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true, comment: '最近同步时间' })
+  syncedAt?: string | null;
 
   @OneToMany(() => WorkshopOrder, (o) => o.factoryOrder)
   workshopOrders?: WorkshopOrder[];
@@ -562,6 +729,18 @@ export class BomInstanceNode extends IpsBaseEntity {
 
   @Column({ type: 'decimal', precision: 12, scale: 4, default: 1 })
   quantity!: string;
+
+  @Column({ type: 'varchar', length: 256, nullable: true, comment: '出现路径' })
+  occurrencePath?: string | null;
+
+  @Column({ type: 'uuid', nullable: true, comment: '节点定义所属方案' })
+  refSchemeId?: string | null;
+
+  @Column({ type: 'int', nullable: true, comment: '展开深度' })
+  depth?: number | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true, comment: '单位' })
+  unit?: string | null;
 }
 
 /** ips:production:BopInstance */
@@ -1003,6 +1182,9 @@ export class WorkCardPlanSlot extends IpsBaseEntity {
 export const IPS_ENTITIES = [
   Product,
   Material,
+  MaterialTag,
+  MaterialSeries,
+  MaterialSubstitution,
   Workstation,
   RepairResource,
   ProcessOperation,

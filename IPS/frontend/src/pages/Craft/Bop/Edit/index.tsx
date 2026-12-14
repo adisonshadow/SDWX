@@ -74,7 +74,7 @@ export default function BopSchemeEditPage({ isTroubleshoot = false }: Props) {
     setOpOpts(
       (list.data || []).map((o: any) => ({
         value: o.id,
-        label: `${o.operationNo} v${o.version}`,
+        label: `${o.operationNo}${o.name ? ` · ${o.name}` : ''} v${o.version}`,
       })),
     );
   }, []);
@@ -126,7 +126,7 @@ export default function BopSchemeEditPage({ isTroubleshoot = false }: Props) {
       setBomOpts(
         (list.data || []).map((b: any) => ({
           value: b.id,
-          label: `${b.productModel} v${b.version}`,
+          label: `${b.bomNo || b.productModel || 'BOM'}${b.name ? ` · ${b.name}` : ''} · v${b.version ?? '?'}`,
         })),
       );
     });
@@ -216,7 +216,7 @@ export default function BopSchemeEditPage({ isTroubleshoot = false }: Props) {
     <FixHeaderPage
       title={
         <PageContainerTitleWithBack
-          title={`${titlePrefix} · ${scheme?.productModel ?? ''}`}
+          title={`${titlePrefix} · ${scheme?.name || scheme?.productModel || ''}`}
           backTo="/craft/bop"
         />
       }

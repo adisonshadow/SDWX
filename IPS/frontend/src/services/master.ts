@@ -6,8 +6,11 @@ import { request } from '@/utils/request';
 import { crudList, crudCreate } from './crud';
 
 // 产品
-export function listProducts() {
-  return crudList('master', 'Product');
+export function listProducts(params: Record<string, unknown> = {}) {
+  return crudList('master', 'Product', params);
+}
+export function createProduct(body: Record<string, unknown>) {
+  return crudCreate('master', 'Product', body);
 }
 export function getProductByNo(productNo: string) {
   return crudList('master', 'Product', { productNo });
@@ -27,15 +30,14 @@ export function getProcessOperation(id: string) {
 export function getBopScheme(id: string) {
   return request(`/api/ips/bop-schemes/${id}`);
 }
-export function listBopSchemes(params: { productModel?: string; repairMethod?: string; versionStatus?: string } = {}) {
+export function listBopSchemes(
+  params: { productModel?: string; repairMethod?: string; versionStatus?: string; pageSize?: number } = {},
+) {
   // 通过通用代理 + 字段过滤
   return crudList('process', 'BopScheme', params);
 }
 
 // 工厂令号
-export function listFactoryOrders() {
-  return crudList('production', 'FactoryOrder');
-}
-export function createFactoryOrder(body: Record<string, unknown>) {
-  return crudCreate('production', 'FactoryOrder', body);
+export function listFactoryOrders(params: Record<string, unknown> = {}) {
+  return crudList('production', 'FactoryOrder', params);
 }

@@ -26,6 +26,24 @@ export const ENTITY_REGISTRY: Record<string, EntityMeta> = {
   // master
   'master/Product': { routePath: EADAF_ROUTES.product, module: 'master', entity: 'Product', codeField: 'productNo' },
   'master/Material': { routePath: EADAF_ROUTES.material, module: 'master', entity: 'Material', codeField: 'materialNo' },
+  'master/MaterialTag': {
+    routePath: EADAF_ROUTES.materialTag,
+    module: 'master',
+    entity: 'MaterialTag',
+    codeField: 'tagCode',
+  },
+  'master/MaterialSeries': {
+    routePath: EADAF_ROUTES.materialSeries,
+    module: 'master',
+    entity: 'MaterialSeries',
+    codeField: 'seriesCode',
+  },
+  'master/MaterialSubstitution': {
+    routePath: EADAF_ROUTES.materialSubstitution,
+    module: 'master',
+    entity: 'MaterialSubstitution',
+    codeField: 'substitutionNo',
+  },
   'master/Workstation': { routePath: EADAF_ROUTES.workstation, module: 'master', entity: 'Workstation', codeField: 'stationNo' },
   'master/RepairResource': { routePath: EADAF_ROUTES.repairResource, module: 'master', entity: 'RepairResource', codeField: 'resourceNo' },
   'master/MeasurementEquipment': {

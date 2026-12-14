@@ -1,6 +1,19 @@
+.gantt-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+
+  .gantt-summary {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+}
+
 .gantt-legend {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 12px 16px;
   font-size: 12px;
   color: rgba(0, 0, 0, 0.65);
@@ -17,118 +30,278 @@
       display: inline-block;
     }
   }
+
+  &__rest {
+    background: #f2f3f5;
+    border: 1px solid #d9d9d9;
+  }
+
+  &__today-line {
+    width: 2px !important;
+    height: 12px;
+    background: #ff4d4f;
+    border-radius: 0 !important;
+  }
+
+  &__hint {
+    margin-left: auto;
+    color: rgba(0, 0, 0, 0.4);
+    font-size: 12px;
+  }
 }
 
-.gantt-wrap {
-  display: flex;
+/* 单一滚动容器：左侧工卡列 sticky，横向/纵向滚动时左右行始终对齐 */
+.gantt-scroll {
+  overflow: auto;
+  max-height: calc(100vh - 300px);
+  min-height: 360px;
   border: 1px solid rgba(0, 0, 0, 0.06);
   border-radius: 8px;
-  overflow: hidden;
-  min-height: 320px;
+  background: #fff;
 }
 
-.gantt-left {
-  width: 220px;
-  flex-shrink: 0;
-  border-right: 1px solid rgba(0, 0, 0, 0.06);
-  background: #fafafa;
+.gantt-grid {
+  position: relative;
+  min-width: 100%;
+}
 
-  &__head {
-    height: 40px;
-    line-height: 40px;
+/* ---------- 表头：日期行 + 上午/下午行 ---------- */
+.gantt-head {
+  display: flex;
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: #fff;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+
+  &__left {
+    position: sticky;
+    left: 0;
+    z-index: 7;
+    flex: 0 0 220px;
+    width: 220px;
+    height: 58px;
+    line-height: 58px;
     padding: 0 12px;
     font-weight: 600;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+    background: #fafafa;
+    border-right: 1px solid rgba(0, 0, 0, 0.06);
   }
 
-  &__order {
-    height: 28px;
-    line-height: 28px;
-    padding: 0 12px;
-    font-size: 12px;
-    font-weight: 600;
-    background: rgba(4, 118, 231, 0.06);
-    color: #0476e7;
-  }
-
-  &__row {
-    height: 36px;
+  &__days {
     display: flex;
-    align-items: center;
-    padding: 0 12px;
-    font-size: 12px;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.04);
-    overflow: hidden;
+    flex-direction: column;
+    flex: 0 0 auto;
+  }
+
+  &__day-row {
+    display: flex;
+    height: 38px;
+  }
+
+  &__half-row {
+    display: flex;
+    height: 20px;
   }
 }
 
-.gantt-right {
-  flex: 1;
-  min-width: 0;
+.gantt-day {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border-right: 1px dashed rgba(0, 0, 0, 0.08);
+  font-size: 11px;
+  line-height: 1.1;
+  color: rgba(0, 0, 0, 0.65);
 
-  &__scroll {
-    overflow: auto;
-    flex: 1;
+  b {
+    font-weight: 600;
+    font-size: 11px;
+  }
+
+  span {
+    font-size: 10px;
+    color: rgba(0, 0, 0, 0.4);
+  }
+
+  &.is-rest {
+    background: #f2f3f5;
+    color: rgba(0, 0, 0, 0.35);
+
+    span {
+      color: rgba(0, 0, 0, 0.28);
+    }
+  }
+
+  &.is-today {
+    color: #cf1322;
+    background: rgba(255, 77, 79, 0.06);
+    box-shadow: inset 2px 0 0 #ff4d4f;
+
+    b {
+      color: #cf1322;
+    }
   }
 }
 
-.gantt-timeline {
-  position: relative;
+.gantt-half {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: rgba(0, 0, 0, 0.28);
+  background: #fafafa;
+  border-right: 1px dashed rgba(0, 0, 0, 0.06);
 
-  &__head {
-    display: flex;
-    height: 40px;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  &.is-pm {
+    border-right: 1px solid rgba(0, 0, 0, 0.1);
+  }
+
+  &.is-rest {
+    background: #eef0f2;
+  }
+
+  &.is-today-start {
+    border-left: 2px solid #ff4d4f;
+  }
+}
+
+/* ---------- 令号分组行 ---------- */
+.gantt-order-row {
+  display: flex;
+  height: 28px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.04);
+
+  &__left {
     position: sticky;
-    top: 0;
-    background: #fff;
-    z-index: 1;
-  }
-
-  &__col {
-    flex-shrink: 0;
-    height: 40px;
-    line-height: 40px;
-    text-align: center;
+    left: 0;
+    z-index: 3;
+    flex: 0 0 220px;
+    width: 220px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
     font-size: 12px;
-    color: rgba(0, 0, 0, 0.45);
-    border-right: 1px dashed rgba(0, 0, 0, 0.06);
+    font-weight: 600;
+    color: #0476e7;
+    background: rgba(4, 118, 231, 0.06);
+    border-right: 1px solid rgba(0, 0, 0, 0.06);
+    overflow: hidden;
+    white-space: nowrap;
+
+    span {
+      margin-left: auto;
+      font-weight: 400;
+      color: rgba(4, 118, 231, 0.7);
+    }
   }
 
-  &__order-spacer {
-    height: 28px;
-    background: rgba(4, 118, 231, 0.04);
-    border-bottom: 1px solid rgba(0, 0, 0, 0.04);
+  &__cells {
+    display: flex;
+    flex: 0 0 auto;
   }
+
+  .gantt-cell.is-order {
+    background: rgba(4, 118, 231, 0.05);
+
+    &.is-rest {
+      background: #e9edf1;
+    }
+  }
+}
+
+/* ---------- 工卡行：cells 即半天格，无 padding ---------- */
+.gantt-row {
+  display: flex;
+  height: 32px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.04);
+
+  &:hover .gantt-row__left {
+    background: #fafafa;
+  }
+
+  &__left {
+    position: sticky;
+    left: 0;
+    z-index: 3;
+    flex: 0 0 220px;
+    width: 220px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 12px 0 14px;
+    font-size: 12px;
+    background: #fff;
+    border-right: 1px solid rgba(0, 0, 0, 0.06);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  &__no {
+    font-family: 'Cascadia Mono', Consolas, monospace;
+    font-size: 12px;
+  }
+
+  &__cells {
+    display: flex;
+    flex: 0 0 auto;
+  }
+}
+
+.gantt-cell {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  border-right: 1px dashed rgba(0, 0, 0, 0.05);
+
+  &.is-pm {
+    border-right: 1px solid rgba(0, 0, 0, 0.1);
+  }
+
+  &.is-rest {
+    background: #f2f3f5;
+  }
+
+  &.is-on {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  }
+
+  &.is-on:hover {
+    filter: brightness(1.06);
+  }
+
+  &.is-today-start {
+    border-left: 2px solid #ff4d4f;
+  }
+}
+
+/* 悬停详情 */
+.gantt-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 250px;
+  padding: 2px 0;
 
   &__row {
-    position: relative;
-    height: 36px;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.04);
-    background-image: repeating-linear-gradient(
-      to right,
-      transparent,
-      transparent calc(100% / var(--cols, 14) - 1px),
-      rgba(0, 0, 0, 0.03) calc(100% / var(--cols, 14) - 1px),
-      rgba(0, 0, 0, 0.03) calc(100% / var(--cols, 14))
-    );
-  }
-}
+    display: flex;
+    gap: 8px;
+    font-size: 12px;
+    line-height: 18px;
 
-.gantt-bar {
-  position: absolute;
-  top: 8px;
-  height: 20px;
-  border-radius: 4px;
-  min-width: 8px;
-  opacity: 0.92;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
-  transition: opacity 0.15s ease, transform 0.15s ease;
+    span {
+      flex: 0 0 40px;
+      color: rgba(255, 255, 255, 0.55);
+    }
 
-  &:hover {
-    opacity: 1;
-    transform: translateY(-1px);
+    b {
+      font-weight: 500;
+      color: #fff;
+      word-break: break-all;
+    }
   }
 }

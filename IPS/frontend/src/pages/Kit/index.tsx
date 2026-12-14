@@ -14,7 +14,7 @@ import {
 } from '@ant-design/icons';
 import type { ActionType } from '@ant-design/pro-components';
 import { PageContainer } from '@ant-design/pro-components';
-import { Drawer, Progress, Table, Tag, Tabs } from 'antd';
+import { Button, Drawer, Progress, Table, Tag, Tabs } from 'antd';
 import { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { UrlSyncedProTable } from '@/components/UrlSyncedProTable';
@@ -33,6 +33,7 @@ import { usePatchSearchParams } from '@/hooks/useUrlQueryState';
 import { useProTableSearchCollapse } from '@/hooks/useProTableSearchCollapse';
 import {
   checkKit,
+  confirmKit,
   getKitRequirements,
   listKitRequirements,
   listOutsourcing,
@@ -127,6 +128,27 @@ export default function KitPage() {
     } finally {
       setDrawerLoading(false);
     }
+  };
+
+  /** 确认齐套满足（缺省确认全部未满足项） */
+  const doConfirmKit = async (requirementIds?: string[]) => {
+    if (!drawerCard?.id) return;
+    const res = await confirmKit(drawerCard.id, requirementIds);
+    if (!isApiSuccess(res)) {
+      message.error(getApiErrorMessage(res, '确认齐套失败'));
+      return;
+    }
+    const data = getApiData<{ updated?: number; kit?: { satisfied?: boolean; missing?: number } }>(res);
+    message.success(
+      data?.updated
+        ? `已确认 ${data.updated} 项齐套`
+        : data?.kit?.satisfied
+          ? '齐套已全部满足'
+          : '无需确认',
+    );
+    await openDetail(drawerCard);
+    cardsRef.current?.reload();
+    missingRef.current?.reload();
   };
 
   const doSuspend = (id: string) => {
@@ -475,6 +497,17 @@ export default function KitPage() {
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         destroyOnHidden
+        extra={
+          <Button
+            type="primary"
+            size="small"
+            icon={<CheckCircleOutlined />}
+            disabled={(drawerKit?._kitMissing ?? 0) === 0}
+            onClick={() => void doConfirmKit()}
+          >
+            确认齐套满足
+          </Button>
+        }
       >
         {drawerKit && (
           <div style={{ marginBottom: 16 }}>
@@ -511,6 +544,23 @@ export default function KitPage() {
               render: (v: boolean) => (
                 <Tag color={v ? 'green' : 'red'}>{v ? '是' : '否'}</Tag>
               ),
+            },
+            {
+              title: '操作',
+              width: 90,
+              render: (_: unknown, r: Record<string, any>) =>
+                r.satisfied ? (
+                  '-'
+                ) : (
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ padding: 0 }}
+                    onClick={() => void doConfirmKit([String(r.id)])}
+                  >
+                    标记满足
+                  </Button>
+                ),
             },
           ]}
         />

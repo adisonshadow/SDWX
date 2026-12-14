@@ -85,18 +85,27 @@ export function getRefreshToken(): string | null {
 
 export function getUserInfo<T = unknown>(): T | null {
   const raw = sessionStorage.getItem(USER_INFO_KEY) ?? localStorage.getItem(USER_INFO_KEY);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as T;
-    // 兼容旧版本存在 localStorage 的用户资料，迁移到 sessionStorage
-    if (localStorage.getItem(USER_INFO_KEY)) {
-      localStorage.removeItem(USER_INFO_KEY);
-      sessionStorage.setItem(USER_INFO_KEY, raw);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as T;
+      // 兼容旧版本存在 localStorage 的用户资料，迁移到 sessionStorage
+      if (localStorage.getItem(USER_INFO_KEY)) {
+        localStorage.removeItem(USER_INFO_KEY);
+        sessionStorage.setItem(USER_INFO_KEY, raw);
+      }
+      return parsed;
+    } catch {
+      // 损坏的用户资料：继续尝试从令牌解析
     }
-    return parsed;
-  } catch {
-    return null;
   }
+  // 新标签页/首次登录时 sessionStorage 为空但 localStorage 仍有令牌：
+  // 先从 JWT 解出 user_id/username，避免页面在 /auth/check 完成前把用户显示成兜底文案。
+  const token = getToken();
+  if (token) {
+    const fromJwt = decodeJwtUser(token);
+    if (fromJwt) return fromJwt as T;
+  }
+  return null;
 }
 
 export function saveAuthReturnPath(path: string) {

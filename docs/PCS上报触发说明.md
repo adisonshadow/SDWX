@@ -1,6 +1,6 @@
 # PCS 上报触发说明
 
-> **状态：待联调（2026-11-21）**。本文是“PCS 上报需要在哪些数据变更点触发”的约定；当前 EADAF 侧尚未配置下列 Hook，IPS/工位端也没有对 PCS 的推送代码。PCS 接口协议确定后再落地，并同步更新 [v0.6 §11.2](故检修理线系统技术方案v0.6-IPS实现版.md) 的差距表。
+> **状态：BFF 主动推送已实现，协议字段待 PCS 侧联调（2026-12-14）**。原约定为 EADAF Hook 监听下列 API；现改为 **IPS BFF / OPWeb BFF 在业务事件后主动推送**（`lib/pcsReporter.ts`），配置 `PCS_CALLBACK_URL`（可选 `PCS_CALLBACK_TOKEN`）或 `data/pcs-callback.json` 即启用，未配置时静默跳过。PCS 接口协议最终确定后，按需调整 `pcsReporter.ts` 调用处的字段映射即可，并同步更新 [v0.6 §11.2](故检修理线系统技术方案v0.6-IPS实现版.md) 的差距表。
 
 > **2026-11-01：** 工位执行写入 IPS，不再写 `fmms` 工卡。需要上报 PCS 的事件，改为监听下面这些 IPS API。BFF 对页面仍用 `pending` / `completed` 这类词，写入前换成 IPS 枚举。
 >
@@ -74,3 +74,24 @@
 ---
 
 Hook 里调用 PCS 的协议由 EADAF 侧实现。不要再监听 `fmms/WorkCardUpdate`、`fmms/OutsourceOrderCreate` 这些旧路径。
+
+---
+
+## BFF 主动推送实现（2026-12-14，IPS-077）
+
+- 实现文件：`IPS/backend/src/lib/pcsReporter.ts`、`web/backend/src/lib/pcsReporter.ts`（逻辑一致）。
+- 触发点：
+  - IPS BFF：`POST /workcards/:id/accept`（`workcard.accepted`）、`POST /workcards/:id/submit`（`workcard.completed`）。
+  - OPWeb BFF：`POST /api/op/workcards/:id/accept`、`/submit`；`PATCH /api/op/parts/:partId`（`part.disposed`，仅当传 `disposal_result`）；`outsourceRepo.create`（`outsourcing.created`）、`scrapRepo.create`（`scrap.created`）、`inventoryTxRepo.create`（`inventory.transaction.created`）。
+- 配置（二选一，环境变量优先）：
+  - 环境变量：`PCS_CALLBACK_URL`、`PCS_CALLBACK_TOKEN`（如配置，将作为 `x-pcs-token` 请求头发送）。
+  - 本地联调：在 BFF 工作目录放 `data/pcs-callback.json`：`{ "url": "http://pcs-host/callback", "token": "..." }`（无需重启，每次上报前读取；BFF 进程工作目录分别为 `IPS/backend`、`web/backend`）。
+- 请求：`POST {url}`，JSON `{ event, occurredAt, data }`；成功判定 HTTP 2xx；失败重试 3 次（200ms/600ms 退避）；最终失败只记录 `[pcs-report]` 日志，不阻塞业务。
+- 事件载荷（当前约定，联调可调）：
+  - `workcard.accepted`：`workCardNo`、`status`、`acceptedAt`、`repairStartedAt`、`acceptOperatorName`、`stationType`
+  - `workcard.completed`：`workCardNo`、`status`、`repairFinishedAt`、`stationType`、`qualifiedCount`、`unqualifiedCount`
+  - `part.disposed`：`partId`、`workCardId`、`partCode`、`partName`、`quantity`、`disposalResult`
+  - `outsourcing.created`：`orderNo`、`partCode`、`quantity`、`workCardId`、`status`
+  - `scrap.created`：`scrapNo`、`partCode`、`quantity`、`workCardId`、`reason`
+  - `inventory.transaction.created`：`transactionNo`、`partCode`、`transactionType`、`quantity`、`workCardId`、`stockId`
+- 验证：`pnpm --filter @ips/backend run qa:regression` 会临时起本地 Mock 回调并写入两 BFF 的 `data/pcs-callback.json`，断言收到 `workcard.accepted`/`workcard.completed`/`part.disposed` 且 token 正确，测试后恢复/清理配置（结果见问题清单 §20.1）。`outsourcing/scrap/inventory` 三类事件已接线，待联调时用实际库存/委外/报废操作验证。

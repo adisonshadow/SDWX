@@ -24,6 +24,9 @@ function Board(type: WorkstationType | undefined, cardId: string): ReactNode {
       return <RepairBoard cardId={cardId} />;
     case 'receive_send':
       return <ReceiveBoard cardId={cardId} />;
+    case 'special':
+      // 专机工位（分解/粗洗/装配/试验等）暂无独立副屏看板；主屏保留工步与接受/提交操作
+      return <Empty description="专机工位作业：请在主屏查看工步并执行接受/提交（AGV 等操作在主屏右上角）" />;
     default:
       return <Empty description={`未支持的工位类型: ${WORKSTATION_TYPE_LABELS[type] ?? type}`} />;
   }

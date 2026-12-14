@@ -227,11 +227,33 @@ export function isLargePart(
   part: Pick<WorkCardPart, 'category' | 'part_code'>,
   materials?: Map<string, repo.MaterialLite>,
 ): boolean {
-  // C9：大件以 IPS 物料主数据为准（nodeType=PART_LARGE）；category 仅作旧数据兜底
+  // 标签优先（SIZE_LARGE），nodeType 仅历史兜底；category 兜底旧数据
   const material = materials?.get(part.part_code);
-  if (material?.node_type) return material.node_type === 'PART_LARGE';
+  if (material) {
+    const tags = String(material.tag_codes ?? '')
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (tags.includes('SIZE_LARGE')) return true;
+    if (material.node_type) return material.node_type === 'PART_LARGE';
+  }
   const cat = String(part.category ?? '').toUpperCase();
   return cat === 'LARGE' || cat === 'PART_LARGE';
+}
+
+/** 协作件（委外加工）：标签 SRC_COLLAB 优先，nodeType 兜底 */
+export function isCollaborationPart(
+  part: Pick<WorkCardPart, 'part_code'>,
+  materials?: Map<string, repo.MaterialLite>,
+): boolean {
+  const material = materials?.get(part.part_code);
+  if (!material) return false;
+  const tags = String(material.tag_codes ?? '')
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (tags.includes('SRC_COLLAB')) return true;
+  return material.node_type === 'COLLABORATION';
 }
 
 // ============ DTO ============

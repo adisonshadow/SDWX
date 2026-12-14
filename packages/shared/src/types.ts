@@ -43,6 +43,9 @@ export interface WorkCard {
   status: WorkCardStatus;
   product_code?: string;
   product_name?: string;
+  product_model?: string;
+  order_no?: string;
+  workshop_order_id?: string;
   batch_no?: string;
   serial_no?: string;
   accept_operator_id?: string;
@@ -421,6 +424,8 @@ export interface WorkStep {
   wbs_node_id?: string;
   /** IPS 标准工序工步 id（StepInstance.processStepId）；检测项按它关联 */
   process_step_id?: string;
+  /** 是否检验点（来自 StepInstance.isInspectionPoint） */
+  is_inspection_point?: boolean;
   operation_content?: string;
   quality_standard?: string;
   tool_code?: string;

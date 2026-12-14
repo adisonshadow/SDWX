@@ -5,6 +5,8 @@
 import { eadafClient, type FindParams, type FindResult } from './EADAFClient.js';
 import { DomainError } from '../errors.js';
 import { EADAF_ROUTES } from '@fmms/shared';
+import { EADAF_ROUTES as IPS_ROUTES } from '@fmms/shared/ips/routes';
+import { firePcsReport } from '../lib/pcsReporter.js';
 import type {
   WorkCard,
   Workstation,
@@ -64,6 +66,8 @@ import {
 } from './ipsMap.js';
 
 const R = EADAF_ROUTES;
+/** 空值归一为 undefined（仅用于新补的工步/依赖校验） */
+const asText = (v: unknown): string | undefined => (v == null || v === '' ? undefined : String(v));
 
 async function mappedFind<T>(
   routePath: string,
@@ -117,9 +121,10 @@ export const workstationRepo = {
 
 // ============ 工卡 ============
 export const workCardRepo = {
-  list: async (params?: { stationType?: string; status?: string }) => {
+  list: async (params?: { stationType?: string; status?: string; workstationId?: string }) => {
     const filter: Row = {};
     if (params?.stationType) filter.stationType = params.stationType;
+    if (params?.workstationId) filter.workstationId = params.workstationId;
     // pending 对应多种 IPS 状态，取回后在本地筛。其余状态一对一。
     const pending = params?.status === 'pending';
     if (params?.status && !pending) {
@@ -157,6 +162,37 @@ export const wbsNodeRepo = {
 };
 
 // ============ 零部件 ============
+/**
+ * 工卡补齐展示字段：产品（编码/名称/型号）、令号（workshopOrderNo）、序列号（产品批架次/架次参考）。
+ * 仅在工卡列表/详情出口调用，不放进 workCardRepo.get（避免内部调用产生额外全量查询）。
+ */
+export async function enrichWorkCards(cards: WorkCard[]): Promise<WorkCard[]> {
+  if (!cards.length) return cards;
+  const [orders, products, factories] = await Promise.all([
+    eadafClient.findAll<Row>(IPS_ROUTES.workshopOrder).catch(() => ({ items: [] as Row[] })),
+    eadafClient.findAll<Row>(IPS_ROUTES.product).catch(() => ({ items: [] as Row[] })),
+    eadafClient.findAll<Row>(IPS_ROUTES.factoryOrder).catch(() => ({ items: [] as Row[] })),
+  ]);
+  const orderById = new Map(orders.items.filter((o) => o.id).map((o) => [String(o.id), o]));
+  const productById = new Map(products.items.filter((p) => p.id).map((p) => [String(p.id), p]));
+  const factoryById = new Map(factories.items.filter((f) => f.id).map((f) => [String(f.id), f]));
+  return cards.map((card) => {
+    const order = card.workshop_order_id ? orderById.get(String(card.workshop_order_id)) : undefined;
+    const product = order?.productId ? productById.get(String(order.productId)) : undefined;
+    const factory = order?.factoryOrderId ? factoryById.get(String(order.factoryOrderId)) : undefined;
+    return {
+      ...card,
+      order_no: asText(order?.workshopOrderNo) ?? card.order_no,
+      product_code: asText(product?.productNo) ?? card.product_code,
+      product_name: asText(product?.name) ?? asText(product?.productNo) ?? card.product_name,
+      product_model: asText(product?.model) ?? card.product_model,
+      batch_no: asText(order?.workshopOrderNo) ?? card.batch_no,
+      serial_no:
+        asText(product?.batchSerial) ?? asText(factory?.aircraftRef) ?? card.serial_no,
+    };
+  });
+}
+
 export const workCardPartRepo = {
   listByCard: (cardId: string) =>
     mappedFiltered<WorkCardPart>(R.workCardPart, { workCardId: cardId }, mapPart, { limit: 100 }),
@@ -245,11 +281,13 @@ export const inspectionItemRepo = {
       if (key) byKey.set(key, item);
     };
 
+    let hasOperationSteps = false;
     if (card.operation_instance_id) {
       const steps = await stepInstanceRepo.listByOperation(card.operation_instance_id).catch(() => ({
         items: [] as WorkStep[],
         total: 0,
       }));
+      hasOperationSteps = steps.items.some((s) => !!s.process_step_id);
       for (const step of steps.items) {
         if (!step.process_step_id) continue;
         const res = await inspectionItemRepo
@@ -259,8 +297,9 @@ export const inspectionItemRepo = {
       }
     }
 
-    // 兼容旧数据：没有工序实例 / 工步上没有检测项时，按 WBS + 零件编码兜底
-    if (byKey.size === 0) {
+    // 兼容旧数据：仅当工卡没有可用的工序实例/工步时，才按 WBS + 零件编码兜底；
+    // 有工步实例但工步未配检验项时保持为空（避免把其它工序的检验项按 partCode 误带进来）
+    if (byKey.size === 0 && !hasOperationSteps) {
       if (card.wbs_node_id) {
         for (const part of parts.items) {
           if (!part.part_code) continue;
@@ -358,6 +397,7 @@ export async function saveInspectionResultData(
 
   // 工步实例：工卡.operationInstanceId → StepInstance，按 processStepId 建索引
   const stepByProcess = await stepInstancesByProcess(workCardId);
+  const stepResults = new Map<string, string[]>();
 
   for (const item of data.items) {
     // IPS-012：检测结果只接受 EADAF 枚举 PASS / FAIL / PENDING（页面不再做大小写映射）
@@ -406,7 +446,271 @@ export async function saveInspectionResultData(
     } else {
       await inspectionRecordRepo.create(body);
     }
+    // 汇总工步检验结果（保存时即回写，工卡详情/看板可立即看到；提交时还会统一复核）
+    const bucket = stepResults.get(stepInstanceId) ?? [];
+    bucket.push(item.result);
+    stepResults.set(stepInstanceId, bucket);
   }
+
+  // 回写 StepInstance.inspectionResult / status：全部 PASS→PASS；有 FAIL→FAIL；否则 PENDING
+  for (const [stepInstanceId, results] of stepResults) {
+    const finalResult = results.some((r) => r === 'FAIL')
+      ? 'FAIL'
+      : results.some((r) => r === 'PENDING')
+        ? 'PENDING'
+        : results.every((r) => r === 'PASS')
+          ? 'PASS'
+          : 'PENDING';
+    await eadafClient
+      .update(R.stepInstance, stepInstanceId, {
+        inspectionResult: finalResult,
+        ...(finalResult === 'PENDING' ? {} : { status: 'DONE' }),
+      })
+      .catch(() => undefined);
+  }
+}
+
+/**
+ * 工卡状态变更后同步 WBS 任务节点 / 令号状态（与 IPS BFF 同口径）：
+ * - 接受 → WBS 任务节点 REPAIRING；提交 → REPAIR_DONE 并同步节点；
+ * - 令号下全部工卡终态（REPAIR_DONE/CANCELLED）→ 令号自动 COMPLETED（全取消则 CANCELLED），WBS 根同步收口。
+ */
+export async function syncOrderStatusAfterCardChange(
+  workCardId: string,
+  _cardStatus: 'PENDING_EFFECTIVE' | 'PENDING_ACCEPT' | 'PENDING_REPAIR' | 'REPAIRING' | 'KIT_SUSPENDED' | 'LOAD_SUSPENDED' | 'REPAIR_DONE' | 'CANCELLED',
+): Promise<void> {
+  const card = await findRawId(IPS_ROUTES.workCard, workCardId);
+  if (!card) return;
+  const orderId = asText(card.workshopOrderId);
+  if (!orderId) return;
+  const cards = await eadafClient
+    .findAll<Row>(IPS_ROUTES.workCard, { filter: { workshopOrderId: orderId } })
+    .catch(() => ({ items: [] as Row[] }));
+  const list = cards.items;
+  const allTerminal =
+    list.length > 0 && list.every((c) => ['REPAIR_DONE', 'CANCELLED'].includes(String(c.status)));
+  if (allTerminal) {
+    const anyDone = list.some((c) => String(c.status) === 'REPAIR_DONE');
+    await eadafClient
+      .update(IPS_ROUTES.workshopOrder, orderId, { status: anyDone ? 'COMPLETED' : 'CANCELLED' })
+      .catch(() => undefined);
+  }
+  const wbsNodes = await eadafClient
+    .findAll<Row>(IPS_ROUTES.wbsNode, { filter: { workshopOrderId: orderId } })
+    .catch(() => ({ items: [] as Row[] }));
+  const byId = new Map<string, Row>();
+  for (const n of wbsNodes.items) {
+    if (n.id) byId.set(String(n.id), { ...n });
+  }
+  const cardByWbs = new Map(list.filter((c) => c.wbsNodeId).map((c) => [String(c.wbsNodeId), c]));
+  // TASK 跟随工卡状态
+  for (const node of byId.values()) {
+    if (node.nodeType !== 'TASK' || !node.id) continue;
+    const c = cardByWbs.get(String(node.id));
+    if (c?.status && String(node.status ?? '') !== String(c.status)) {
+      await eadafClient
+        .update(IPS_ROUTES.wbsNode, String(node.id), { status: String(c.status) })
+        .catch(() => undefined);
+      node.status = String(c.status);
+    }
+  }
+  // 汇总节点自底向上 rollup（与 IPS BFF lib/wbsRules.rollupWbsStatus 同口径）
+  const rollup = (statuses: unknown[]): string | null => {
+    const arr = statuses.map((s) => String(s ?? '').toUpperCase()).filter(Boolean);
+    if (arr.length === 0) return null;
+    if (arr.every((s) => s === 'CANCELLED')) return 'CANCELLED';
+    if (arr.every((s) => s === 'REPAIR_DONE' || s === 'CANCELLED')) return 'REPAIR_DONE';
+    const has = (st: string) => arr.includes(st);
+    if (has('REPAIRING')) return 'REPAIRING';
+    if (has('PENDING_REPAIR')) return 'PENDING_REPAIR';
+    if (has('KIT_SUSPENDED')) return 'KIT_SUSPENDED';
+    if (has('LOAD_SUSPENDED')) return 'LOAD_SUSPENDED';
+    if (has('PENDING_ACCEPT')) return 'PENDING_ACCEPT';
+    if (has('PENDING_EFFECTIVE')) return 'PENDING_EFFECTIVE';
+    return arr[0];
+  };
+  const nonTask = [...byId.values()]
+    .filter((n) => n.nodeType !== 'TASK' && n.id)
+    .sort((a, b) => Number(b.level ?? 0) - Number(a.level ?? 0));
+  // 按 TASK 后代归并；空 PHASE/PACKAGE/GROUP 不参与，避免空分支污染父级/ROOT
+  const childrenByParent = new Map<string, string[]>();
+  for (const n of byId.values()) {
+    if (n.parentId && n.id) {
+      childrenByParent.set(String(n.parentId), [
+        ...(childrenByParent.get(String(n.parentId)) ?? []),
+        String(n.id),
+      ]);
+    }
+  }
+  const taskStatusesUnder = (id: string, seen = new Set<string>()): string[] => {
+    if (seen.has(id)) return [];
+    seen.add(id);
+    const node = byId.get(id);
+    if (!node) return [];
+    if (node.nodeType === 'TASK') return node.status ? [String(node.status)] : [];
+    const out: string[] = [];
+    for (const childId of childrenByParent.get(id) ?? []) out.push(...taskStatusesUnder(childId, seen));
+    return out;
+  };
+  for (const node of nonTask) {
+    const taskStatuses = taskStatusesUnder(String(node.id));
+    if (taskStatuses.length === 0) continue;
+    const desired = rollup(taskStatuses);
+    if (desired && String(node.status ?? '') !== desired) {
+      await eadafClient
+        .update(IPS_ROUTES.wbsNode, String(node.id), { status: desired })
+        .catch(() => undefined);
+      node.status = desired;
+    }
+  }
+}
+
+/** 取工卡在 EADAF 的原始 IPS 状态（映射后的 pending 含 PENDING_EFFECTIVE/KIT_SUSPENDED 等多种，需要区分） */
+export async function getRawCardStatus(workCardId: string): Promise<string | null> {
+  const raw = await findRawId(IPS_ROUTES.workCard, workCardId).catch(() => null);
+  return asText(raw?.status) ?? null;
+}
+
+/** 齐套未满足项：工卡存在未确认（satisfied !== true）的齐套需求时返回其名称 */
+export async function cardKitBlockers(workCardId: string): Promise<string[]> {
+  const reqs = await eadafClient
+    .findAll<Row>(IPS_ROUTES.workCardKitRequirement, { filter: { workCardId } })
+    .catch(() => ({ items: [] as Row[] }));
+  return reqs.items
+    .filter((r) => r.satisfied !== true)
+    .map((r) => asText(r.name) ?? asText(r.dimension) ?? '齐套需求');
+}
+
+/** 工卡前序依赖：按 WorkCardEdge 的 from 工卡是否已完成/取消，返回未完成的前序 */
+export async function cardPredecessorBlockers(
+  workCardId: string,
+): Promise<Array<{ id: string; label: string }>> {
+  // 演示/存量数据兼容开关：IPS_FLOW_GUARDS=off 时跳过前序与必检校验
+  if (process.env.IPS_FLOW_GUARDS === 'off') return [];
+  const edges = await eadafClient
+    .findAll<Row>(IPS_ROUTES.workCardEdge, { filter: { toWorkCardId: workCardId } })
+    .catch(() => ({ items: [] as Row[] }));
+  if (!edges.items.length) return [];
+  const allCards = await eadafClient.findAll<Row>(R.workCard).catch(() => ({ items: [] as Row[] }));
+  const byId = new Map(allCards.items.filter((c) => c.id).map((c) => [String(c.id), c]));
+  const blockers: Array<{ id: string; label: string }> = [];
+  for (const edge of edges.items) {
+    // 仅「强制 + 正常流转」边构成前置约束（FAIL/REWORK/PASS 等辅助边不阻塞）
+    const edgeType = asText(edge.edgeType);
+    if (edgeType && edgeType !== 'NORMAL') continue;
+    if (edge.isMandatory === false) continue;
+    const predId = String(edge.fromWorkCardId ?? '');
+    if (!predId) continue;
+    const pred = byId.get(predId);
+    const status = String(pred?.status ?? '');
+    if (!pred || status === 'REPAIR_DONE' || status === 'CANCELLED') continue;
+    blockers.push({ id: predId, label: `${String(pred.workCardNo ?? predId.slice(0, 8))}（${status || '未知'}）` });
+  }
+  return blockers;
+}
+
+/**
+ * 结卡前校验并收口工步：
+ * - 强制检验点（且定义了检验项）必须全部 PASS，否则拒绝提交；
+ * - 按检验记录汇总回写 StepInstance.inspectionResult；
+ * - 提交时所有工步状态收口为 DONE（当前无逐工步执行入口）。
+ */
+export async function validateAndSyncCardSteps(
+  workCardId: string,
+  incoming?: InspectionResultData,
+): Promise<{ ok: boolean; message?: string }> {
+  const card = await workCardRepo.get(workCardId);
+  if (!card?.operation_instance_id) return { ok: true };
+  const steps = await eadafClient
+    .findAll<Row>(IPS_ROUTES.stepInstance, { filter: { operationInstanceId: card.operation_instance_id } })
+    .catch(() => ({ items: [] as Row[] }));
+  if (!steps.items.length) return { ok: true };
+  const opInst = await findRawId(IPS_ROUTES.operationInstance, card.operation_instance_id);
+  const processOperationId = asText(opInst?.processOperationId);
+  const processSteps = processOperationId
+    ? await eadafClient
+        .findAll<Row>(IPS_ROUTES.processStep, { filter: { operationId: processOperationId } })
+        .catch(() => ({ items: [] as Row[] }))
+    : { items: [] as Row[] };
+  const psById = new Map(processSteps.items.filter((s) => s.id).map((s) => [String(s.id), s]));
+  const records = await eadafClient
+    .findAll<Row>(IPS_ROUTES.inspectionRecord, { filter: { workCardId } })
+    .catch(() => ({ items: [] as Row[] }));
+  const resultsByStep = new Map<string, string[]>();
+  const resultByItem = new Map<string, string>();
+  for (const r of records.items) {
+    const sid = asText(r.stepInstanceId);
+    const result = (asText(r.result) ?? 'PENDING').toUpperCase();
+    if (sid) resultsByStep.set(sid, [...(resultsByStep.get(sid) ?? []), result]);
+    const iid = asText(r.inspectionItemId);
+    if (iid) resultByItem.set(iid, result);
+  }
+  // 本次提交携带的检验结果（尚未落库时也参与校验，校验通过后才保存）
+  const incomingByItem = new Map<string, string>();
+  for (const item of incoming?.items ?? []) {
+    if (item.inspection_item_id) {
+      incomingByItem.set(String(item.inspection_item_id), (item.result ?? 'PENDING').toUpperCase());
+    }
+  }
+  const guardsOn = process.env.IPS_FLOW_GUARDS !== 'off';
+  const errors: string[] = [];
+  const stepPatches: Array<{ id: string; patch: Row }> = [];
+  for (const step of steps.items) {
+    const stepId = String(step.id ?? '');
+    if (!stepId) continue;
+    const ps = step.processStepId ? psById.get(String(step.processStepId)) : undefined;
+    const items = step.processStepId
+      ? await eadafClient
+          .findAll<Row>(IPS_ROUTES.inspectionItem, { filter: { processStepId: String(step.processStepId) } })
+          .catch(() => ({ items: [] as Row[] }))
+      : { items: [] as Row[] };
+    const hasInspection = items.items.length > 0;
+    // 逐检测项取结果：本次提交 > 已落库记录；若都没有，退回按工步汇总
+    let recs: string[] = [];
+    if (hasInspection) {
+      recs = items.items
+        .map((it) => {
+          const iid = String(it.id ?? '');
+          return incomingByItem.get(iid) ?? resultByItem.get(iid) ?? '';
+        })
+        .filter(Boolean);
+      if (!recs.length) recs = resultsByStep.get(stepId) ?? [];
+    } else {
+      recs = resultsByStep.get(stepId) ?? [];
+    }
+    let result = (asText(step.inspectionResult) ?? 'PENDING').toUpperCase();
+    if (hasInspection && recs.length) {
+      result = recs.some((x) => x === 'FAIL')
+        ? 'FAIL'
+        : recs.some((x) => x === 'PENDING')
+          ? 'PENDING'
+          : recs.every((x) => x === 'PASS')
+            ? 'PASS'
+            : 'PENDING';
+    }
+    const isMandatory =
+      guardsOn &&
+      hasInspection &&
+      (ps?.isMandatoryInspection === true ||
+        (ps?.isMandatoryInspection == null && step.isInspectionPoint === true));
+    if (isMandatory && result !== 'PASS') {
+      errors.push(`${asText(step.stepNo) ?? '?'}（${asText(step.name) ?? '检验点'}）当前 ${result}`);
+    }
+    const patch: Row = {};
+    if (hasInspection && result !== (asText(step.inspectionResult) ?? 'PENDING').toUpperCase()) {
+      patch.inspectionResult = result;
+    }
+    if (asText(step.status) !== 'DONE') patch.status = 'DONE';
+    if (Object.keys(patch).length) stepPatches.push({ id: stepId, patch });
+  }
+  // 先校验、后落库：校验失败时既不改工步状态，也不保存检验记录
+  if (errors.length) {
+    return { ok: false, message: `强制检验点未合格，不能提交工卡：${errors.join('；')}` };
+  }
+  for (const { id, patch } of stepPatches) {
+    await eadafClient.update(IPS_ROUTES.stepInstance, id, patch).catch(() => undefined);
+  }
+  return { ok: true };
 }
 
 // ============ 测量工具 ============
@@ -427,6 +731,8 @@ export interface MaterialLite {
   material_no: string;
   name?: string;
   node_type?: string;
+  /** 标签编码串（逗号分隔）：大件 SIZE_LARGE / 协作件 SRC_COLLAB 以此为准 */
+  tag_codes?: string;
   bin_code?: string;
 }
 
@@ -440,6 +746,7 @@ export const materialRepo = {
       material_no: s(row.materialNo) ?? '',
       name: s(row.name),
       node_type: s(row.nodeType),
+      tag_codes: s(row.tagCodes),
       bin_code: s(row.binCode),
     }));
   },
@@ -490,16 +797,36 @@ export const outsourceRepo = {
       ? mappedFiltered<OutsourceOrder>(R.outsourceOrder, filter, mapOutsource, { limit: params?.limit ?? 100 })
       : mappedFind<OutsourceOrder>(R.outsourceOrder, mapOutsource, params);
   },
-  create: (body: Partial<OutsourceOrder> & { order_no: string; part_code: string; quantity: number; outsource_status: string }) =>
-    eadafClient.create<Row>(R.outsourceOrder, toOutsource(body, true)).then(mapOutsource),
+  create: async (body: Partial<OutsourceOrder> & { order_no: string; part_code: string; quantity: number; outsource_status: string }) => {
+    const created = await eadafClient.create<Row>(R.outsourceOrder, toOutsource(body, true)).then(mapOutsource);
+    // PCS 上报：委外单创建（状态 ISSUED）
+    firePcsReport('outsourcing.created', {
+      orderNo: created.order_no ?? body.order_no ?? null,
+      partCode: created.part_code ?? body.part_code ?? null,
+      quantity: created.quantity ?? body.quantity ?? null,
+      workCardId: created.workCardId ?? body.workCardId ?? null,
+      status: created.outsource_status ?? body.outsource_status ?? null,
+    });
+    return created;
+  },
   update: (id: string, body: Partial<OutsourceOrder>) =>
     eadafClient.update(R.outsourceOrder, id, toOutsource(body, false)),
 };
 
 // ============ 报废记录 ============
 export const scrapRepo = {
-  create: (body: Partial<ScrapRecord> & { scrap_no: string; quantity: number; scrap_time: string }) =>
-    eadafClient.create<Row>(R.scrapRecord, toScrap(body)).then(mapScrap),
+  create: async (body: Partial<ScrapRecord> & { scrap_no: string; quantity: number; scrap_time: string }) => {
+    const created = await eadafClient.create<Row>(R.scrapRecord, toScrap(body)).then(mapScrap);
+    // PCS 上报：报废登记
+    firePcsReport('scrap.created', {
+      scrapNo: created.scrap_no ?? body.scrap_no ?? null,
+      partCode: created.part_code ?? body.part_code ?? null,
+      quantity: created.quantity ?? body.quantity ?? null,
+      workCardId: created.work_card_id ?? body.work_card_id ?? null,
+      reason: created.scrap_reason ?? body.scrap_reason ?? null,
+    });
+    return created;
+  },
   list: (params?: { workCardId?: string }) =>
     params?.workCardId
       ? mappedFiltered<ScrapRecord>(R.scrapRecord, { workCardId: params.workCardId }, mapScrap)
@@ -509,8 +836,19 @@ export const scrapRepo = {
 
 // ============ 出入库流水 ============
 export const inventoryTxRepo = {
-  create: (body: Partial<InventoryTransaction> & { transaction_no: string; part_code: string; transaction_type: string; quantity: number; transaction_time: string }) =>
-    eadafClient.create<Row>(R.inventoryTransaction, toTx(body)).then(mapTx),
+  create: async (body: Partial<InventoryTransaction> & { transaction_no: string; part_code: string; transaction_type: string; quantity: number; transaction_time: string }) => {
+    const created = await eadafClient.create<Row>(R.inventoryTransaction, toTx(body)).then(mapTx);
+    // PCS 上报：线边出入库流水
+    firePcsReport('inventory.transaction.created', {
+      transactionNo: created.transaction_no ?? body.transaction_no ?? null,
+      partCode: created.part_code ?? body.part_code ?? null,
+      transactionType: created.transaction_type ?? body.transaction_type ?? null,
+      quantity: created.quantity ?? body.quantity ?? null,
+      workCardId: created.work_card_id ?? body.work_card_id ?? null,
+      stockId: created.stock_id ?? body.stock_id ?? null,
+    });
+    return created;
+  },
   list: (params?: { stockId?: string }) =>
     params?.stockId
       ? mappedFiltered<InventoryTransaction>(R.inventoryTransaction, { stockId: params.stockId }, mapTx)

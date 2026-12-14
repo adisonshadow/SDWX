@@ -27,7 +27,41 @@ export function listBopByOperation(operationId: string) {
 export function getBomScheme(id: string) {
   return request(`/api/ips/bom-schemes/${id}`);
 }
-export function createBomScheme(body: { productModel: string; version?: number }) {
+export function getBomTree(id: string, expand: 0 | 1 | 2 | 'all' = 1) {
+  return request(`/api/ips/bom-schemes/${id}/tree?expand=${expand}`);
+}
+export function getBomFlat(id: string) {
+  return request(`/api/ips/bom-schemes/${id}/flat`);
+}
+export function validateBomScheme(id: string, forPublish = false) {
+  return request(`/api/ips/bom-schemes/${id}/validate${forPublish ? '?forPublish=1' : ''}`, {
+    method: 'POST',
+    data: { forPublish },
+  });
+}
+export function getBomImpact(id: string) {
+  return request(`/api/ips/bom-schemes/${id}/impact`);
+}
+export function refreshBomNodeRef(
+  id: string,
+  body: { nodeId: string; targetSchemeId?: string },
+) {
+  return request(`/api/ips/bom-schemes/${id}/refs/refresh`, { method: 'POST', data: body });
+}
+export function promoteBomNode(
+  id: string,
+  body: { nodeId: string; bomNo?: string; name?: string },
+) {
+  return request(`/api/ips/bom-schemes/${id}/promote-node`, { method: 'POST', data: body });
+}
+export function createBomScheme(body: {
+  productModel: string;
+  version?: number;
+  bomNo?: string | null;
+  rootMaterialId?: string | null;
+  name?: string | null;
+  remark?: string | null;
+}) {
   return request('/api/ips/bom-schemes', { method: 'POST', data: body });
 }
 export function publishBomScheme(id: string) {
@@ -39,19 +73,29 @@ export function obsoleteBomScheme(id: string) {
 export function reviseBomScheme(id: string) {
   return request(`/api/ips/bom-schemes/${id}/revise`, { method: 'POST' });
 }
-export function cloneBomScheme(id: string, body: { productModel?: string } = {}) {
+export function cloneBomScheme(
+  id: string,
+  body: { productModel?: string; bomNo?: string; name?: string } = {},
+) {
   return request(`/api/ips/bom-schemes/${id}/clone`, { method: 'POST', data: body });
 }
-export function saveBomTree(
-  id: string,
-  nodes: Array<{
-    clientKey: string;
-    parentClientKey?: string | null;
-    materialId?: string | null;
-    nodeType: string;
-    quantity?: string | number;
-  }>,
-) {
+
+export interface BomTreeSaveNode {
+  clientKey: string;
+  id?: string;
+  parentClientKey?: string | null;
+  nodeKind?: 'PART' | 'ASSEMBLY' | 'REF';
+  materialId?: string | null;
+  refBomSchemeId?: string | null;
+  refBomNodeId?: string | null;
+  quantity?: string | number;
+  unit?: string | null;
+  sortOrder?: number;
+  sourceManufacturer?: string | null;
+  remark?: string | null;
+}
+
+export function saveBomTree(id: string, nodes: BomTreeSaveNode[]) {
   return request(`/api/ips/bom-schemes/${id}/tree`, { method: 'PUT', data: { nodes } });
 }
 

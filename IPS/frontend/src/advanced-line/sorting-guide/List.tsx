@@ -1,9 +1,9 @@
 /**
  * 分拣示意图列表
  */
-import { PlusOutlined } from '@ant-design/icons';
+import { EditOutlined, PlusOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
-import { Button, Table, Tag } from 'antd';
+import { Button, Space, Table, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { listSortingGuides, type GuideTemplate } from './api';
@@ -24,6 +24,10 @@ export default function SortingGuideListPage() {
 
   useEffect(() => { load(); }, []);
 
+  const openGuide = (record: GuideTemplate) => {
+    if (record.id) navigate(`/line/sorting-guide/${record.id}`);
+  };
+
   return (
     <PageContainer
       extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/line/sorting-guide/new')}>新建</Button>}
@@ -33,7 +37,10 @@ export default function SortingGuideListPage() {
         loading={loading}
         dataSource={items}
         pagination={false}
-        onRow={(record) => ({ onClick: () => record.id && navigate(`/line/sorting-guide/${record.id}`) })}
+        onRow={(record) => ({
+          onClick: () => openGuide(record),
+          style: { cursor: 'pointer' },
+        })}
         columns={[
           { title: '编码', dataIndex: 'templateCode' },
           { title: '名称', dataIndex: 'templateName' },
@@ -50,6 +57,26 @@ export default function SortingGuideListPage() {
             title: '示意图',
             dataIndex: 'photoObjectId',
             render: (id: string) => (id ? '已上传' : '未上传'),
+          },
+          {
+            title: '操作',
+            key: 'action',
+            width: 120,
+            render: (_, record) => (
+              <Space size={4}>
+                <Button
+                  type="link"
+                  size="small"
+                  icon={<EditOutlined />}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openGuide(record);
+                  }}
+                >
+                  编辑
+                </Button>
+              </Space>
+            ),
           },
         ]}
       />

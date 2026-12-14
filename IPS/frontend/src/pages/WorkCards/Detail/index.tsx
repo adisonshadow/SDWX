@@ -153,9 +153,10 @@ export default function WorkCardDetail() {
   useIpsWebSocket((msg) => {
     if (
       msg.type === 'workcard.status.changed' ||
-      msg.type === 'workcard.progress' ||
-      msg.type === 'kit.changed' ||
-      msg.type === 'part.status.changed'
+          msg.type === 'workcard.progress' ||
+          msg.type === 'kit.changed' ||
+          msg.type === 'part.status.changed' ||
+          msg.type === 'pipeline.changed'
     ) {
       load();
     }
@@ -314,7 +315,10 @@ export default function WorkCardDetail() {
         else if (results.every((r) => r === 'PASS')) stepResult = 'PASS';
         else stepResult = 'PENDING';
       }
-      const upd = await updateStepInstance(activeStep.id, { inspectionResult: stepResult });
+      const upd = await updateStepInstance(activeStep.id, {
+        inspectionResult: stepResult,
+        ...(stepResult !== 'PENDING' ? { status: 'DONE' } : {}),
+      });
       if (!isApiSuccess(upd)) {
         message.warning('检验记录已保存，但更新工步实例结果失败');
       } else {

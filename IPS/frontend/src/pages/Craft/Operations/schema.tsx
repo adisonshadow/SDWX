@@ -11,6 +11,7 @@ import { Tag } from 'antd';
 
 export const processOperationColumns: ProColumns<Record<string, any>>[] = [
   { title: '工序编码', dataIndex: 'operationNo', width: 140, copyable: true },
+  { title: '工序名称', dataIndex: 'name', width: 200, ellipsis: true, hideInSearch: true },
   {
     title: '类别',
     dataIndex: 'category',

@@ -61,7 +61,7 @@ export const DagEdgeTypeEnum = def('ips:process:DagEdgeType', 'DAG边类型', [
   ['REWORK', '返工回流'],
 ]);
 
-/** BOM / 物料节点类型 */
+/** BOM / 物料节点类型（兼容列：新数据由物料标签派生写回） */
 export const MaterialNodeTypeEnum = def('ips:bom:MaterialNodeType', '物料节点类型', [
   ['LANDING_GEAR', '起落架/维修主体'],
   ['MAJOR_ASSEMBLY', '大部件'],
@@ -70,6 +70,33 @@ export const MaterialNodeTypeEnum = def('ips:bom:MaterialNodeType', '物料节�
   ['PART_SMALL', '小型零件'],
   ['COLLABORATION', '协作件(委外)'],
 ]);
+
+/** 物料标签分组 */
+export const MaterialTagGroupEnum = def('ips:master:MaterialTagGroup', '物料标签分组', [
+  ['ROLE', '结构角色'],
+  ['SIZE', '尺寸级别'],
+  ['SOURCE', '加工来源'],
+  ['CRITICALITY', '关键性'],
+  ['OTHER', '管理属性'],
+]);
+
+/** BOM 节点种类：零件 / 部件 / 部件引用 */
+export const BomNodeKindEnum = def('ips:bom:BomNodeKind', 'BOM节点种类', [
+  ['PART', '零件'],
+  ['ASSEMBLY', '部件'],
+  ['REF', '部件引用'],
+]);
+
+/** 物料替代关系类型 */
+export const MaterialSubstitutionTypeEnum = def(
+  'ips:master:MaterialSubstitutionType',
+  '物料替代类型',
+  [
+    ['EQUIVALENT', '等效互换'],
+    ['UPGRADE', '新版替旧'],
+    ['TEMPORARY', '临时替代'],
+  ],
+);
 
 /** 区站类型（对齐数字化修理线） */
 export const WorkAreaTypeEnum = def('ips:master:WorkAreaType', '区站类型', [
@@ -163,6 +190,9 @@ export const IPS_ADB_ENUMS: AdbEnumDef[] = [
   OperationCategoryEnum,
   DagEdgeTypeEnum,
   MaterialNodeTypeEnum,
+  MaterialTagGroupEnum,
+  BomNodeKindEnum,
+  MaterialSubstitutionTypeEnum,
   WorkAreaTypeEnum,
   ResourceTypeEnum,
   WorkCardStatusEnum,

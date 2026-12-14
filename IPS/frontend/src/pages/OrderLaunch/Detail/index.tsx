@@ -7,7 +7,11 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getOrderOverview } from '@/services/orders';
 import { getApiData, isApiSuccess } from '@/utils/apiResponse';
-import { REPAIR_METHOD_OPTIONS, WORK_CARD_STATUS_VALUE_ENUM } from '@/constants/enums';
+import {
+  REPAIR_METHOD_OPTIONS,
+  WORKSHOP_ORDER_STATUS_OPTIONS,
+  WORK_CARD_STATUS_VALUE_ENUM,
+} from '@/constants/enums';
 import PageContainerTitleWithBack from '@/components/PageContainerTitleWithBack';
 
 interface OrderOverview {
@@ -56,7 +60,24 @@ export default function OrderDetail() {
               dataIndex="repairMethod"
               render={(v) => REPAIR_METHOD_OPTIONS.find((o) => o.value === v)?.label ?? v}
             />
-            <ProDescriptions.Item label="状态" dataIndex="status" render={(v) => <Tag>{v}</Tag>} />
+            <ProDescriptions.Item
+              label="状态"
+              dataIndex="status"
+              render={(v) => {
+                const colorMap: Record<string, string> = {
+                  RELEASED: 'default',
+                  IN_PROGRESS: 'processing',
+                  COMPLETED: 'success',
+                  CANCELLED: 'default',
+                };
+                const label = WORKSHOP_ORDER_STATUS_OPTIONS.find((o) => o.value === v)?.label ?? v;
+                return (
+                  <Tag color={colorMap[String(v)] ?? 'default'} style={{ marginInlineEnd: 0 }}>
+                    {label}
+                  </Tag>
+                );
+              }}
+            />
             <ProDescriptions.Item label="计划开始" dataIndex="planStartDate" />
             <ProDescriptions.Item label="计划结束" dataIndex="planEndDate" />
             <ProDescriptions.Item label="BOP 实例">

@@ -10,6 +10,7 @@ export const WORKSTATION_TYPES = [
   'inspection_large', // 故检2（大/小件）
   'repair', // 修理
   'receive_send', // 收发
+  'special', // 专机工位（分解/粗洗/装配/试验等非五类专机站）
 ] as const;
 export type WorkstationType = (typeof WORKSTATION_TYPES)[number];
 
@@ -19,6 +20,7 @@ export const WORKSTATION_TYPE_LABELS: Record<WorkstationType, string> = {
   inspection_large: '故检2（大/小件）',
   repair: '修理',
   receive_send: '收发',
+  special: '专机工位',
 };
 
 // ---- 工卡状态（对齐 EADAF: pending/in_progress/completed/cancelled）----

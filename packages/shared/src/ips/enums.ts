@@ -65,6 +65,7 @@ export type DagEdgeType = keyof typeof DagEdgeTypeEnum.values;
 
 // ============ 物料节点类型 ============
 
+/** 兼容枚举：新数据由物料标签（ROLE / SIZE 组）派生写回，前端不再直接编辑 */
 export const MaterialNodeTypeEnum = def('ips:bom:MaterialNodeType', '物料节点类型', [
   ['LANDING_GEAR', '起落架/维修主体'],
   ['MAJOR_ASSEMBLY', '大部件'],
@@ -74,6 +75,9 @@ export const MaterialNodeTypeEnum = def('ips:bom:MaterialNodeType', '物料节�
   ['COLLABORATION', '协作件(委外)'],
 ]);
 export type MaterialNodeType = keyof typeof MaterialNodeTypeEnum.values;
+
+// 说明：历史上这里的 MaterialTagGroup / BomNodeKind / MaterialSubstitutionType
+// 三个枚举在 EADAF 现行模型中已不存在（物料标签/替代类型改为字符串字段），已移除。
 
 // ============ 区站类型 ============
 
@@ -162,7 +166,7 @@ export type InspectionType = keyof typeof InspectionTypeEnum.values;
 // ============ 测量设备状态 ============
 
 export const MeasurementEquipmentStatusEnum = def(
-  'ips:master:MeasurementEquipmentStatus',
+  'ips:master:EquipmentStatus',
   '测量设备状态',
   [
     // 与 EADAF 实体/apis.json 的枚举值保持一致（web BFF 映射 normal→online、fault→offline）
@@ -175,7 +179,7 @@ export type MeasurementEquipmentStatus = keyof typeof MeasurementEquipmentStatus
 
 // ============ 委外状态 ============
 
-export const OutsourcingStatusEnum = def('ips:production:Outsourcing', '委外状态', [
+export const OutsourcingStatusEnum = def('ips:production:OutsourcingStatus', '委外状态', [
   ['ISSUED', '已发出'],
   ['IN_PROGRESS', '委外中'],
   ['RETURNED', '已返回'],
@@ -263,6 +267,153 @@ export const PriorityLevelEnum = def('ips:PriorityLevel', '优先级', [
 ]);
 export type PriorityLevel = keyof typeof PriorityLevelEnum.values;
 
+// ============ 排产/接单/齐套（EADAF 模型中已存在，2026-12 补录）============
+
+export const InsertionSchemeTypeEnum = def('ips:InsertionSchemeType', '插单方案类型', [
+  ['LOW_PRIORITY_DELAY', '挤占低优先级'],
+  ['OVERTIME_COMPENSATE', '加班补回'],
+  ['BALANCED', '均衡调整'],
+]);
+export type InsertionSchemeType = keyof typeof InsertionSchemeTypeEnum.values;
+
+export const ScheduleGranularityEnum = def('ips:ScheduleGranularity', '排产时间粒度', [
+  ['HALF_DAY', '0.5天'],
+  ['ONE_DAY', '1天'],
+  ['ONE_HOUR', '1小时'],
+]);
+export type ScheduleGranularity = keyof typeof ScheduleGranularityEnum.values;
+
+export const KitCheckDimensionEnum = def('ips:KitCheckDimension', '齐套校验维度', [
+  ['PERSONNEL', '人员齐套'],
+  ['EQUIPMENT', '设备齐套'],
+  ['MATERIAL', '物料齐套'],
+]);
+export type KitCheckDimension = keyof typeof KitCheckDimensionEnum.values;
+
+export const KitStatusEnum = def('ips:KitStatus', '齐套状态', [
+  ['NOT_CHECKED', '未校验'],
+  ['PENDING', '不齐套'],
+  ['PARTIAL', '部分齐套'],
+  ['FULL', '全部齐套'],
+]);
+export type KitStatus = keyof typeof KitStatusEnum.values;
+
+// ============ 生产/工卡补充枚举（EADAF 模型中已存在，2026-12 补录）============
+
+export const WorkCardTypeEnum = def('ips:WorkCardType', '工卡类型', [
+  ['KIT_REQUIRED', '齐套性工卡'],
+  ['NON_KIT', '非齐套性工卡'],
+]);
+export type WorkCardType = keyof typeof WorkCardTypeEnum.values;
+
+export const RepairTaskStatusEnum = def('ips:RepairTaskStatus', '维修任务状态', [
+  ['PENDING', '待启动'],
+  ['IN_PROGRESS', '进行中'],
+  ['ON_HOLD', '暂停'],
+  ['COMPLETED', '已完成'],
+  ['CANCELLED', '已取消'],
+]);
+export type RepairTaskStatus = keyof typeof RepairTaskStatusEnum.values;
+
+export const RepairTypeEnum = def('ips:RepairType', '维修类型', [
+  ['DEPTH_OVERHAUL', '整机深度维修'],
+  ['REGULAR_MAINTENANCE', '定期保养'],
+  ['SMALL_PART_REPAIR', '小件专项修理'],
+  ['PARTS_REPLACEMENT', '日常配件更换'],
+]);
+export type RepairType = keyof typeof RepairTypeEnum.values;
+
+export const WorkCardPartStatusEnum = def('ips:production:WorkCardPartStatus', '工卡零件状态', [
+  ['PENDING', '待处理'],
+  ['PROCESSING', '处理中'],
+  ['COMPLETED', '已完成'],
+  ['REPAIRED', '已返修'],
+  ['SCRAPPED', '已报废'],
+]);
+export type WorkCardPartStatus = keyof typeof WorkCardPartStatusEnum.values;
+
+/**
+ * EADAF 顶层遗留枚举（与 production:WorkCardStatus 同值）。
+ * 当前无字段绑定，仅注册表保留以与 EADAF 模型 1:1。
+ */
+export const WorkCardStatusUnscopedEnum = def('ips:WorkCardStatus', '工卡状态（顶层）', [
+  ['PENDING_EFFECTIVE', '待生效'],
+  ['PENDING_ACCEPT', '待接受'],
+  ['PENDING_REPAIR', '待修理'],
+  ['REPAIRING', '修理中'],
+  ['KIT_SUSPENDED', '齐套挂起'],
+  ['LOAD_SUSPENDED', '负荷挂起'],
+  ['REPAIR_DONE', '修理结束'],
+  ['CANCELLED', '已取消'],
+]);
+export type WorkCardStatusUnscoped = keyof typeof WorkCardStatusUnscopedEnum.values;
+
+// ============ 基础数据补充枚举（EADAF 模型中已存在，2026-12 补录）============
+
+export const MaterialTypeEnum = def('ips:MaterialType', '物料类型', [
+  ['PART', '零件'],
+  ['SPARE', '备件'],
+  ['CONSUMABLE', '耗材'],
+  ['RAW', '原材料'],
+]);
+export type MaterialType = keyof typeof MaterialTypeEnum.values;
+
+export const ProductionLineTypeEnum = def('ips:ProductionLineType', '产线类型', [
+  ['DISASSEMBLY', '拆解产线'],
+  ['INSPECTION', '检测产线'],
+  ['REPAIR', '修理产线'],
+  ['ASSEMBLY', '组装产线'],
+  ['CLEANING', '清洗产线'],
+  ['OUTSOURCING', '委外线'],
+]);
+export type ProductionLineType = keyof typeof ProductionLineTypeEnum.values;
+
+export const PersonnelChangeTypeEnum = def('ips:PersonnelChangeType', '人员异动类型', [
+  ['LEAVE', '请假'],
+  ['LEND', '借调'],
+  ['OVERTIME', '加班'],
+  ['TRANSFER', '调动'],
+]);
+export type PersonnelChangeType = keyof typeof PersonnelChangeTypeEnum.values;
+
+// ============ 线边库/形迹盘（2026-12 AI 模型修复新增枚举）============
+
+export const LineStockItemStatusEnum = def('ips:logistics:LineStockItemStatus', '线边库库存明细状态', [
+  ['IN_STOCK', '在库'],
+  ['RESERVED', '已预留'],
+  ['ISSUED', '已发料'],
+  ['CONSUMED', '已消耗'],
+  ['RETURNED', '已退库'],
+]);
+export type LineStockItemStatus = keyof typeof LineStockItemStatusEnum.values;
+
+export const TrayTemplateStatusEnum = def('ips:logistics:TrayTemplateStatus', '托盘模板状态', [
+  ['DRAFT', '草稿'],
+  ['ENABLED', '启用'],
+  ['DISABLED', '停用'],
+]);
+export type TrayTemplateStatus = keyof typeof TrayTemplateStatusEnum.values;
+
+// ============ 现场服务（2026-12 AI 模型修复新增枚举）============
+
+export const AgvTaskStatusEnum = def('ips:service:AgvTaskStatus', 'AGV任务状态', [
+  ['PENDING', '待执行'],
+  ['RUNNING', '执行中'],
+  ['COMPLETED', '已完成'],
+  ['FAILED', '失败'],
+  ['CANCELLED', '已取消'],
+]);
+export type AgvTaskStatus = keyof typeof AgvTaskStatusEnum.values;
+
+export const NotificationLogStatusEnum = def('ips:service:NotificationLogStatus', '呼叫通知状态', [
+  ['PENDING', '待响应'],
+  ['ACCEPTED', '已接单'],
+  ['COMPLETED', '已完成'],
+  ['TIMEOUT', '已超时'],
+  ['CANCELLED', '已取消'],
+]);
+export type NotificationLogStatus = keyof typeof NotificationLogStatusEnum.values;
+
 /** 全部枚举注册表（供 seed / 文档生成） */
 export const IPS_ADB_ENUMS: AdbEnumDef[] = [
   VersionStatusEnum,
@@ -273,13 +424,22 @@ export const IPS_ADB_ENUMS: AdbEnumDef[] = [
   WorkAreaTypeEnum,
   ResourceTypeEnum,
   WorkCardStatusEnum,
+  WorkCardStatusUnscopedEnum,
+  WorkCardTypeEnum,
+  WorkCardPartStatusEnum,
+  RepairTaskStatusEnum,
+  RepairTypeEnum,
   HalfDayEnum,
   SchedulePriorityEnum,
+  ScheduleGranularityEnum,
+  InsertionSchemeTypeEnum,
   InspectionResultEnum,
   InspectionTypeEnum,
   MeasurementEquipmentStatusEnum,
   OutsourcingStatusEnum,
   KitDimensionEnum,
+  KitCheckDimensionEnum,
+  KitStatusEnum,
   WorkshopOrderStatusEnum,
   StepInstanceStatusEnum,
   WbsNodeTypeEnum,
@@ -287,4 +447,11 @@ export const IPS_ADB_ENUMS: AdbEnumDef[] = [
   SchedulePlanTypeEnum,
   AlertTypeEnum,
   PriorityLevelEnum,
+  MaterialTypeEnum,
+  ProductionLineTypeEnum,
+  PersonnelChangeTypeEnum,
+  LineStockItemStatusEnum,
+  TrayTemplateStatusEnum,
+  AgvTaskStatusEnum,
+  NotificationLogStatusEnum,
 ];

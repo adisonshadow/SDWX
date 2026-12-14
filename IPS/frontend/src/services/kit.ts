@@ -22,6 +22,14 @@ export function checkKit(workCardId: string): Promise<ApiEnvelope<KitCheckResult
   return request(`/api/ips/kit/check/${workCardId}`, { method: 'POST' });
 }
 
+/** 确认齐套满足（requirementIds 缺省 = 该工卡全部未满足项） */
+export function confirmKit(workCardId: string, requirementIds?: string[]) {
+  return request<{ updated: number; kit: KitCheckResult }>(`/api/ips/workcards/${workCardId}/kit/confirm`, {
+    method: 'POST',
+    data: requirementIds ? { requirementIds } : {},
+  });
+}
+
 /** 全量齐套需求（缺项追踪） */
 export function listKitRequirements(params: Record<string, unknown> = {}) {
   return crudList('production', 'WorkCardKitRequirement', params);

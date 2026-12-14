@@ -6,7 +6,7 @@ import type { ActionType } from '@ant-design/pro-components';
 import { PageContainer } from '@ant-design/pro-components';
 import { Button, Form, Input, Modal, Select } from 'antd';
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { UrlSyncedProTable } from '@/components/UrlSyncedProTable';
 import {
   TABLE_ACTION_COLUMN_BASE,
@@ -37,9 +37,14 @@ import { bopSchemeColumns } from '../schema';
 
 export default function BopSchemeListPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const actionRef = useRef<ActionType | undefined>(undefined);
   const search = useProTableSearchCollapse('craft.bop');
   const [createOpen, setCreateOpen] = useState(false);
+  const [createDefaults, setCreateDefaults] = useState<{
+    productModel?: string;
+    repairMethod?: string;
+  }>({ repairMethod: 'OVERHAUL' });
   const [cloneOpen, setCloneOpen] = useState(false);
   const [cloneId, setCloneId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -48,15 +53,36 @@ export default function BopSchemeListPage() {
   const [form] = Form.useForm();
   const [cloneForm] = Form.useForm();
 
+  // 支持从其它页面深链：「新建方案」并预填装备型号/修理方式
+  // 例：/craft/bop?new=1&repairMethod=OVERHAUL&productModel=A320
+  useEffect(() => {
+    if (searchParams.get('new') !== '1') return;
+    setCreateDefaults({
+      productModel: searchParams.get('productModel') || undefined,
+      repairMethod: searchParams.get('repairMethod') || 'OVERHAUL',
+    });
+    setCreateOpen(true);
+    const next = new URLSearchParams(searchParams);
+    for (const key of ['new', 'productModel', 'repairMethod']) next.delete(key);
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
   useEffect(() => {
     void listBomSchemes({ pageSize: 200 }).then((res) => {
       const list = parseApiListResponse(res);
-      const all = (list.data || []) as { id?: string; productModel?: string; version?: number; versionStatus?: string }[];
+      const all = (list.data || []) as {
+        id?: string;
+        bomNo?: string;
+        name?: string;
+        productModel?: string;
+        version?: number;
+        versionStatus?: string;
+      }[];
       const labels: Record<string, string> = {};
       const published: { label: string; value: string }[] = [];
       for (const b of all) {
         if (!b.id) continue;
-        const label = `${b.productModel || '-'} v${b.version ?? '?'}`;
+        const label = `${b.bomNo || b.productModel || 'BOM'}${b.name ? ` · ${b.name}` : ''} · v${b.version ?? '?'}`;
         labels[b.id] = label;
         if (b.versionStatus === 'PUBLISHED') {
           published.push({ value: b.id, label });
@@ -166,8 +192,7 @@ export default function BopSchemeListPage() {
             className="btn-gradient-primary"
             icon={<PlusOutlined />}
             onClick={() => {
-              form.resetFields();
-              form.setFieldsValue({ repairMethod: 'OVERHAUL' });
+              setCreateDefaults({ repairMethod: 'OVERHAUL' });
               setCreateOpen(true);
             }}
           >
@@ -201,7 +226,7 @@ export default function BopSchemeListPage() {
           }
         }}
       >
-        <Form form={form} layout="vertical">
+        <Form form={form} layout="vertical" initialValues={createDefaults}>
           <Form.Item name="productModel" label="装备型号" rules={[{ required: true }]}>
             <Input />
           </Form.Item>

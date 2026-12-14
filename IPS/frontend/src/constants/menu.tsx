@@ -11,11 +11,14 @@ import {
   ProfileOutlined,
   ControlOutlined,
   BarChartOutlined,
+  EnvironmentOutlined,
   LineChartOutlined,
   SettingOutlined,
   ExperimentOutlined,
   AuditOutlined,
   AppstoreOutlined,
+  FundProjectionScreenOutlined,
+  TeamOutlined,
 } from '@ant-design/icons';
 
 const ICON_MAP: Record<string, React.ReactNode> = {
@@ -27,11 +30,14 @@ const ICON_MAP: Record<string, React.ReactNode> = {
   ProfileOutlined: <ProfileOutlined />,
   ControlOutlined: <ControlOutlined />,
   BarChartOutlined: <BarChartOutlined />,
+  EnvironmentOutlined: <EnvironmentOutlined />,
   LineChartOutlined: <LineChartOutlined />,
   SettingOutlined: <SettingOutlined />,
   ExperimentOutlined: <ExperimentOutlined />,
   AuditOutlined: <AuditOutlined />,
   AppstoreOutlined: <AppstoreOutlined />,
+  FundProjectionScreenOutlined: <FundProjectionScreenOutlined />,
+  TeamOutlined: <TeamOutlined />,
 };
 
 /** 取图标组件；未注册返回 undefined（ProLayout 会留空） */

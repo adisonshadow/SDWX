@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { Spin } from 'antd';
 import { checkAuth, saveAuthReturnPath } from './auth';
+import { useUserStore } from '@/store/useUserStore';
 
 export default function AuthGate({ children }: { children: ReactNode }) {
   const location = useLocation();
@@ -16,6 +17,9 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     const verify = () => {
       checkAuth().then((ok) => {
         if (!active) return;
+        // checkAuth 成功时会把用户资料写入 sessionStorage；store 只在模块加载时初始化过一次，
+        // 这里必须同步刷新，否则首次登录/新标签页会一直显示兜底的「用户」。
+        useUserStore.getState().refresh();
         setAuthed(ok);
         setChecking(false);
       });

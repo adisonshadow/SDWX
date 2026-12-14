@@ -19,12 +19,21 @@
 | 工位概念 | IPS routePath | 说明 |
 |----------|---------------|------|
 | 工卡 | `IPS/production/WorkCard` | 与排产同一张工卡。补了 `progress`、`qualifiedCount`、`unqualifiedCount`、`acceptOperatorName`、`stationType`、`wbsNodeId` |
-| 工位 | `IPS/master/Workstation` | 补了 `stationType`、`location`、`ipAddress`。`areaType` 写入 `FAULT_REPAIR`，工位五种类型写在 `stationType` |
-| WBS | `IPS/wbs/WbsNode` | 补了 `processName`、`processDescription`、`estimatedMinutes`、`workstationType` |
+| 工厂令号 | `IPS/production/FactoryOrder` | 2026-12-14 补 `source`（MES/PCS/MANUAL）、`model`（型号）、`historyBookNo`（履历本编号，旧数据/同步兼容）、`extInfo`（可变 JSON 文本）、`syncedAt`（最近同步时间）；2026-12-15 补 `historyBookObjectId`（质量履历本文件，EADAF 对象存储 id）、`historyBookFileName`（文件名）——页面「质量履历本」为文件上传，不再手填文本；`historyBookObjectId` 在 Update 服务接口中省略（passthrough）以支持传 `null` 解除文件。MES/PCS 同步接口按 `factoryOrderNo` upsert，页面新建为 `MANUAL` |
+| 工位 | `IPS/master/Workstation` | 补了 `stationType`、`location`、`ipAddress`。`areaType` 写入 `FAULT_REPAIR`，工位类型写在 `stationType`：五类执行工位（`sorting`/`inspection_small`/`inspection_large`/`repair`/`receive_send`）+ 第六类 `special`（专机工位：WS-DIS/WASH/ASM/TEST/STORE/EXC） |
+| 物料主数据 | `IPS/master/Material` | 2026-11-23 补 `spec`、`modelNo`、`industryCode`、`manufacturer`、`unit`、`tagCodes`、`seriesId`、`enabled`；`nodeType` 降级为兼容列（由标签派生）。2026-12-14：`MaterialUpdate` 服务接口省略 `seriesId` 以支持 `seriesId=null` 清空物料族归属（实体列可空；BFF 校验物料族存在） |
+| 物料标签 | `IPS/master/MaterialTag` | 标签字典（ROLE/SIZE/SOURCE/CRITICALITY/OTHER，含 `exclusive`）；16 条初始数据；自定义标签可新增并赋给物料；停用标签不可再赋 |
+| 物料族 | `IPS/master/MaterialSeries` | 同一件的不同年份型号容器；`DELETE /material-series/:id` 被物料引用时 400；物料 `seriesId=null` 解除归属 |
+| 物料替代 | `IPS/master/MaterialSubstitution` | 等效互换（双向）/新版替旧/临时替代，带适用范围与依据 |
+| BOM 方案 | `IPS/bom/BomScheme` | 补 `bomNo`（唯一方案编码）、`rootMaterialId`（适用主体物料） |
+| BOM 节点 | `IPS/bom/BomSchemeNode` | 补 `nodeKind`（PART/ASSEMBLY/REF）、`refBomSchemeId`/`refBomNodeId`（引用其它方案非叶节点）、`unit`、`sortOrder`、`sourceManufacturer` |
+| BOM 实例节点 | `IPS/production/BomInstanceNode` | 补 `occurrencePath`、`refSchemeId`、`depth`、`unit`（投产按展开表冻结） |
+| 工序物料 | `IPS/process/ProcessOperationMaterial` | 补 `unit`；`isCollaboration` 已删除（2026-11-23，协作性由物料标签 `SRC_COLLAB` 定义） |
+| WBS | `IPS/wbs/WbsNode` | 补了 `processName`、`processDescription`、`estimatedMinutes`、`workstationType`；五层 ROOT(0)→PHASE(1)→PACKAGE(2)→GROUP(3)→TASK(4)，TASK 必须挂 GROUP 且 `workCardTaskId/operationInstanceId` 回填；`isRoutine/isMaterialBundle` 与工卡/工序一致；历史平铺可用 `pnpm run wbs:backfill --apply` 补齐 |
 | 检验项 | `IPS/inspection/InspectionItem` | 补了 `itemCode`、`partCode`、`wbsNodeId`、`measureToolCode`、`requirePhoto`、`inspectionMethod`、`qualityCriteria` |
 | 检验记录 | `IPS/inspection/InspectionRecord` | 补了 `photoObjectId`、`workCardId` |
 | 测量设备 | `IPS/master/MeasurementEquipment` | 连接参数在 `connectionParams`（JSON 文本） |
-| 工卡零件 | `IPS/production/WorkCardPart` | |
+| 工卡零件 | `IPS/production/WorkCardPart` | `partCode = Material.materialNo`（与 `InspectionItem.partCode` 对齐）；`status` 枚举为大写 `PENDING/REPAIRED/SCRAPPED/COMPLETED/PROCESSING`（历史演示数据存在小写 `pending/done`，BFF 读写归一）；2026-12-14 起投产后按工序材料 ∪ BOM 命中本卡检验项生成 |
 | 委外 | `IPS/production/WorkCardOutsourcing` | 不再写 `fmms/service/OutsourceOrder`。补了 `orderNo`、`partCode`、`partName`、`quantity`、`operatorName` |
 | 报废 | `IPS/production/ScrapRecord` | |
 | 线边库 / 物料 / 流水 | `IPS/logistics/LineStock`、`LineStockItem`、`InventoryTransaction` | 2026-11-22 已扩展件级/单据字段：`LineStockItem` 增条码/来源工卡/来源零件/状态/单位/货位；`InventoryTransaction` 增工卡/零件/单据/动作/目标库；`WorkCardPart` 增收发状态；`Material` 增 `binCode`（默认货位，C9）。字段清单与迁移脚本见 `docs/部署与联调手册.md` §10.1 |
@@ -33,17 +42,20 @@
 | AGV | `IPS/service/AgvTask` | |
 | 采集管道 | `IPS/digital_measure` | `POST /api/v1/ingest/IPS/digital_measure`，写入 IPS 检验记录 |
 
-工步（`fmms/production/WorkStep`）和修理记录（`fmms/production/Bop`）仍走原来的 `fmms` 接口。IPS 的工序实例还盖不住这两项。`fmms:*` 实体没有在这一步删除。
+工步已改读 IPS `StepInstance`、修理记录改读 IPS `RepairRecord`（`fmms` 历史数据保留不删）；`InspectionItem.name` 为 EADAF 必填字段（克隆/升版工序复制检验项时需带 `name`）。
 
 页面状态和 IPS 枚举的对应：
 
 | 页面 | IPS |
 |------|-----|
-| 工卡 `pending` | `PENDING_ACCEPT`（读回时 `PENDING_REPAIR`、`PENDING_EFFECTIVE`、`KIT_SUSPENDED`、`LOAD_SUSPENDED` 也显示为待执行） |
+| 工卡 `pending` | `PENDING_ACCEPT`（读回时 `PENDING_REPAIR`、`PENDING_EFFECTIVE`、`KIT_SUSPENDED`、`LOAD_SUSPENDED` 也显示为待执行；接受/提交守卫按原始状态区分） |
 | 工卡 `in_progress` / `completed` / `cancelled` | `REPAIRING` / `REPAIR_DONE` / `CANCELLED` |
+| 工卡零件 `pending` / `checking` / `done` | `PENDING` / `PROCESSING` / `COMPLETED`（`REPAIRED`/`SCRAPPED` 也映射为 `done`） |
 | 委外 `created` | `ISSUED` |
 | 委外 `received` / `completed` / `cancelled` | `RETURNED` / `ACCEPTED` / `CANCELLED` |
 | 测量设备 `online` / `offline` | `normal` / `fault` |
+
+专机工位（2026-12-14 起为独立类型 `special`）：`WS-DIS/WASH/ASM/TEST/STORE/EXC` 的 `stationType=special`；`seed-demo.ts` 同步，存量空 `stationType` 工卡已按工位回填。OPWeb 以 `special` 独立入口展示，不再混入 `repair`/`inspection_large`。`mapWorkstation` 对空/未知 `stationType` 归 `special`。
 
 不再把 IPS 工卡复制到 `fmms/production/WorkCard`。`POST /api/hooks/ips-workcard` 和 `IPS_HOOK_TOKEN` 已去掉。派工就是 IPS 工卡变为可执行，工位直接改这张工卡。
 

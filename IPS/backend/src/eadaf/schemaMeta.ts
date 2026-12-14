@@ -55,7 +55,9 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "remark": "string",
       "productModel": "string",
       "version": "number",
-      "versionStatus": "string"
+      "versionStatus": "string",
+      "bomNo": "string",
+      "rootMaterialId": "string"
     }
   },
   "IPS/bom/BomSchemeNode": {
@@ -82,7 +84,13 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "materialId": "string",
       "nodeType": "string",
       "quantity": "number",
-      "parentId": "string"
+      "parentId": "string",
+      "nodeKind": "string",
+      "refBomSchemeId": "string",
+      "refBomNodeId": "string",
+      "unit": "string",
+      "sortOrder": "number",
+      "sourceManufacturer": "string"
     }
   },
   "IPS/capacity/CapacityConfig": {
@@ -209,7 +217,8 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "inspector": "string",
       "inspectedAt": "string",
       "photoObjectId": "string",
-      "workCardId": "string"
+      "workCardId": "string",
+      "isManual": "boolean"
     }
   },
   "IPS/logistics/InventoryTransaction": {
@@ -229,7 +238,17 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "quantity": "number",
       "transactionTime": "string",
       "operatorName": "string",
-      "remark": "string"
+      "remark": "string",
+      "unit": "string",
+      "workCardId": "string",
+      "workCardPartId": "string",
+      "stockItemId": "string",
+      "sourceDocType": "string",
+      "sourceDocNo": "string",
+      "targetStockId": "string",
+      "reason": "string",
+      "operatorId": "string",
+      "relatedBarcode": "string"
     }
   },
   "IPS/logistics/LineStock": {
@@ -251,12 +270,26 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "stockId",
       "partCode"
     ],
-    "enums": {},
+    "enums": {
+      "status": [
+        "ISSUED",
+        "CONSUMED",
+        "IN_STOCK",
+        "RESERVED",
+        "RETURNED"
+      ]
+    },
     "types": {
       "stockId": "string",
+      "status": "string",
       "partCode": "string",
       "partName": "string",
-      "quantity": "number"
+      "quantity": "number",
+      "barcode": "string",
+      "sourceCardId": "string",
+      "sourcePartId": "string",
+      "unit": "string",
+      "binCode": "string"
     }
   },
   "IPS/logistics/TraySlot": {
@@ -280,15 +313,21 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
     "required": [
       "templateCode"
     ],
-    "enums": {},
+    "enums": {
+      "status": [
+        "DRAFT",
+        "ENABLED",
+        "DISABLED"
+      ]
+    },
     "types": {
       "templateCode": "string",
+      "status": "string",
       "templateName": "string",
       "workstationType": "string",
       "photoObjectId": "string",
       "bopSchemeId": "string",
-      "materialClassId": "string",
-      "status": "string"
+      "materialClassId": "string"
     }
   },
   "IPS/master/Material": {
@@ -313,7 +352,74 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "remark": "string",
       "materialNo": "string",
       "nodeType": "string",
-      "independentRepair": "boolean"
+      "independentRepair": "boolean",
+      "outsourceType": "string",
+      "outsourceParty": "string",
+      "binCode": "string",
+      "industryCode": "string",
+      "manufacturer": "string",
+      "unit": "string",
+      "spec": "string",
+      "modelNo": "string",
+      "tagCodes": "string",
+      "seriesId": "string",
+      "enabled": "boolean"
+    }
+  },
+  "IPS/master/MaterialSeries": {
+    "required": [
+      "seriesCode"
+    ],
+    "enums": {},
+    "types": {
+      "bizNo": "string",
+      "name": "string",
+      "remark": "string",
+      "seriesCode": "string",
+      "seriesName": "string",
+      "baseNo": "string",
+      "category": "string",
+      "enabled": "boolean"
+    }
+  },
+  "IPS/master/MaterialSubstitution": {
+    "required": [
+      "substitutionNo"
+    ],
+    "enums": {},
+    "types": {
+      "bizNo": "string",
+      "name": "string",
+      "remark": "string",
+      "substitutionNo": "string",
+      "fromMaterialId": "string",
+      "toMaterialId": "string",
+      "relationType": "string",
+      "scopeModel": "string",
+      "scopeBatch": "string",
+      "effectiveFrom": "string",
+      "effectiveTo": "string",
+      "approvalNo": "string",
+      "enabled": "boolean"
+    }
+  },
+  "IPS/master/MaterialTag": {
+    "required": [
+      "tagCode",
+      "tagName"
+    ],
+    "enums": {},
+    "types": {
+      "bizNo": "string",
+      "name": "string",
+      "remark": "string",
+      "tagCode": "string",
+      "tagName": "string",
+      "tagGroup": "string",
+      "exclusive": "boolean",
+      "color": "string",
+      "sortOrder": "number",
+      "enabled": "boolean"
     }
   },
   "IPS/master/MeasurementEquipment": {
@@ -338,7 +444,8 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "calibrationDate": "string",
       "calibrationCycle": "number",
       "remark": "string",
-      "connectionParams": "string"
+      "connectionParams": "string",
+      "deviceType": "string"
     }
   },
   "IPS/master/Product": {
@@ -409,7 +516,10 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "enabled": "boolean",
       "stationType": "string",
       "location": "string",
-      "ipAddress": "string"
+      "ipAddress": "string",
+      "lineZone": "string",
+      "measurementHost": "string",
+      "measurementPort": "number"
     }
   },
   "IPS/monitor/AlertRecord": {
@@ -562,7 +672,6 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "operationId",
       "materialId",
       "quantity",
-      "isCollaboration",
       "kitCheck"
     ],
     "enums": {},
@@ -573,8 +682,8 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "operationId": "string",
       "materialId": "string",
       "quantity": "number",
-      "isCollaboration": "boolean",
-      "kitCheck": "boolean"
+      "kitCheck": "boolean",
+      "unit": "string"
     }
   },
   "IPS/process/ProcessStep": {
@@ -660,7 +769,11 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "parentId": "string",
       "materialId": "string",
       "nodeType": "string",
-      "quantity": "number"
+      "quantity": "number",
+      "occurrencePath": "string",
+      "refSchemeId": "string",
+      "depth": "number",
+      "unit": "string"
     }
   },
   "IPS/production/BopInstance": {
@@ -690,7 +803,14 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "name": "string",
       "remark": "string",
       "factoryOrderNo": "string",
-      "aircraftRef": "string"
+      "aircraftRef": "string",
+      "source": "string",
+      "model": "string",
+      "historyBookNo": "string",
+      "extInfo": "string",
+      "syncedAt": "string",
+      "historyBookObjectId": "string",
+      "historyBookFileName": "string"
     }
   },
   "IPS/production/OperationInstance": {
@@ -710,6 +830,37 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "isRoutine": "boolean"
     }
   },
+  "IPS/production/RepairRecord": {
+    "required": [
+      "recordNo",
+      "repairMethod"
+    ],
+    "enums": {
+      "status": [
+        "ON_HOLD",
+        "PENDING",
+        "CANCELLED",
+        "COMPLETED",
+        "IN_PROGRESS"
+      ]
+    },
+    "types": {
+      "bizNo": "string",
+      "status": "string",
+      "name": "string",
+      "remark": "string",
+      "recordNo": "string",
+      "workCardId": "string",
+      "partCode": "string",
+      "repairMethod": "string",
+      "repairDate": "string",
+      "equipmentTooling": "string",
+      "process": "string",
+      "conclusion": "string",
+      "defectDescription": "string",
+      "responsiblePerson": "string"
+    }
+  },
   "IPS/production/ScrapRecord": {
     "required": [
       "scrapNo",
@@ -723,7 +874,8 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "partName": "string",
       "quantity": "number",
       "scrapReason": "string",
-      "scrapTime": "string"
+      "scrapTime": "string",
+      "scrapCategory": "string"
     }
   },
   "IPS/production/SingleUnitPlan": {
@@ -829,7 +981,9 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "unqualifiedCount": "number",
       "acceptOperatorName": "string",
       "stationType": "string",
-      "wbsNodeId": "string"
+      "wbsNodeId": "string",
+      "processCode": "string",
+      "processResources": "string"
     }
   },
   "IPS/production/WorkCardEdge": {
@@ -909,7 +1063,8 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "partCode": "string",
       "partName": "string",
       "quantity": "number",
-      "operatorName": "string"
+      "operatorName": "string",
+      "outsourceParty": "string"
     }
   },
   "IPS/production/WorkCardPart": {
@@ -918,17 +1073,30 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "partCode",
       "partName"
     ],
-    "enums": {},
+    "enums": {
+      "status": [
+        "PENDING",
+        "REPAIRED",
+        "SCRAPPED",
+        "COMPLETED",
+        "PROCESSING"
+      ]
+    },
     "types": {
       "workCardId": "string",
+      "status": "string",
       "partCode": "string",
       "partName": "string",
-      "model": "string",
       "quantity": "number",
-      "status": "string",
       "disposalResult": "string",
       "barcode": "string",
-      "remark": "string"
+      "remark": "string",
+      "suggestedDisposal": "string",
+      "category": "string",
+      "scanBarcode": "string",
+      "logisticsStatus": "string",
+      "stockItemId": "string",
+      "model": "string"
     }
   },
   "IPS/production/WorkCardTask": {
@@ -1167,15 +1335,22 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
     "required": [
       "taskNo",
       "fromStation",
-      "toStation",
-      "status"
+      "toStation"
     ],
-    "enums": {},
+    "enums": {
+      "status": [
+        "FAILED",
+        "PENDING",
+        "RUNNING",
+        "CANCELLED",
+        "COMPLETED"
+      ]
+    },
     "types": {
       "taskNo": "string",
+      "status": "string",
       "fromStation": "string",
       "toStation": "string",
-      "status": "string",
       "workCardId": "string"
     }
   },
@@ -1189,25 +1364,33 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "typeCode": "string",
       "typeName": "string",
       "enabled": "boolean",
-      "lightColor": "string",
       "soundEnabled": "boolean",
       "soundKey": "string",
-      "roleIds": "string"
+      "roleIds": "string",
+      "lightColor": "string"
     }
   },
   "IPS/service/NotificationLog": {
     "required": [
       "callType"
     ],
-    "enums": {},
+    "enums": {
+      "status": [
+        "PENDING",
+        "TIMEOUT",
+        "ACCEPTED",
+        "CANCELLED",
+        "COMPLETED"
+      ]
+    },
     "types": {
       "callType": "string",
+      "status": "string",
       "callContent": "string",
       "callTime": "string",
       "isResponded": "boolean",
       "remark": "string",
       "workstationId": "string",
-      "status": "string",
       "callerName": "string",
       "acceptedBy": "string",
       "acceptedAt": "string",
@@ -1220,9 +1403,7 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "name",
       "level",
       "nodeType",
-      "workshopOrderId",
-      "isRoutine",
-      "isMaterialBundle"
+      "workshopOrderId"
     ],
     "enums": {
       "nodeType": [
@@ -1263,7 +1444,9 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "processName": "string",
       "processDescription": "string",
       "estimatedMinutes": "number",
-      "workstationType": "string"
+      "workstationType": "string",
+      "processCode": "string",
+      "processResources": "string"
     }
   }
 } as const;

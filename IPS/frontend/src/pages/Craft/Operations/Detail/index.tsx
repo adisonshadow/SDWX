@@ -1,30 +1,44 @@
 /**
  * 工序详情：属性 / 工步DAG / 物料 / 引用
  */
-import { Button, Card, Form, Input, InputNumber, Select, Space, Switch, Table, Tabs, Tag } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
+import {
+  Button,
+  Card,
+  Form,
+  Input,
+  InputNumber,
+  Select,
+  Space,
+  Switch,
+  Table,
+  Tabs,
+  Tag,
+  Typography,
+} from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { PageContainer } from '@ant-design/pro-components';
 import PageContainerTitleWithBack from '@/components/PageContainerTitleWithBack';
 import { DagPreview } from '@/components/craft/DagPreview';
+import { MaterialPicker } from '@/components/material/MaterialPicker';
 import { VersionActions } from '@/components/craft/VersionActions';
 import { VersionStatusTag } from '@/components/craft/VersionStatusTag';
 import {
   DAG_EDGE_TYPE_OPTIONS,
   OPERATION_CATEGORY_OPTIONS,
+  REPAIR_METHOD_OPTIONS,
 } from '@/constants/enums';
 import {
   cloneProcessOperation,
   deleteProcessStep,
   getProcessOperationBundle,
-  listBopByOperation,
   obsoleteProcessOperation,
   publishProcessOperation,
   reviseProcessOperation,
   saveProcessOperationStructure,
 } from '@/services/craft';
 import { listInspectionItems, deleteInspectionItem } from '@/services/inspection';
-import { listMaterials } from '@/services/master';
 import { listWorkstationsCrud } from '@/services/workstation';
 import { hasDagCycle } from '@/utils/dagCycleCheck';
 import {
@@ -60,8 +74,20 @@ type MatRow = {
   key: string;
   materialId: string;
   quantity?: number;
-  isCollaboration?: boolean;
   kitCheck?: boolean;
+  unit?: string | null;
+  /** 后端补充：物料主数据与 BOM 位置（只读展示） */
+  material?: {
+    materialNo?: string | null;
+    name?: string | null;
+    unit?: string | null;
+    role?: string | null;
+    tags?: Array<{ tagCode: string; tagName: string; tagGroup?: string; color?: string | null }>;
+  } | null;
+  tags?: Array<{ tagCode: string; tagName: string; tagGroup?: string; color?: string | null }>;
+  bomItemNo?: string | null;
+  bomPath?: string | null;
+  matchState?: 'MATCHED' | 'NOT_IN_BOM' | 'BOM_UNKNOWN';
 };
 
 let seq = 0;
@@ -78,7 +104,6 @@ export default function ProcessOperationDetailPage() {
   const [materials, setMaterials] = useState<MatRow[]>([]);
   const [refs, setRefs] = useState<Record<string, any>[]>([]);
   const [stations, setStations] = useState<{ label: string; value: string }[]>([]);
-  const [matOpts, setMatOpts] = useState<{ label: string; value: string }[]>([]);
   const [form] = Form.useForm();
 
   const readonly = operation?.versionStatus !== 'DRAFT';
@@ -96,9 +121,11 @@ export default function ProcessOperationDetailPage() {
         steps: any[];
         stepEdges: any[];
         materials: any[];
+        bopRefs?: Record<string, any>[];
       }>(res);
       setOperation(data?.operation ?? null);
       form.setFieldsValue({
+        name: data?.operation?.name,
         category: data?.operation?.category,
         standardHours: data?.operation?.standardHours,
         prepareHours: data?.operation?.prepareHours,
@@ -133,15 +160,18 @@ export default function ProcessOperationDetailPage() {
           key: m.id || nk('m'),
           materialId: m.materialId,
           quantity: m.quantity != null ? Number(m.quantity) : 1,
-          isCollaboration: !!m.isCollaboration,
           kitCheck: !!m.kitCheck,
+          unit: m.unit ?? null,
+          material: m.material ?? null,
+          tags: m.tags ?? [],
+          bomItemNo: m.bomItemNo ?? null,
+          bomPath: m.bomPath ?? null,
+          matchState: m.matchState ?? 'BOM_UNKNOWN',
         })),
       );
 
-      const nodeRes = await listBopByOperation(id);
-      const nodes = parseApiListResponse(nodeRes).data || [];
-      const schemeIds = [...new Set(nodes.map((n: any) => n.bopSchemeId).filter(Boolean))];
-      setRefs(schemeIds.map((sid) => ({ id: sid })));
+      // BOP 引用由后端聚合返回（含方案名称/机型/修理方式/版本/状态）
+      setRefs((data?.bopRefs ?? []) as Record<string, any>[]);
     } finally {
       setLoading(false);
     }
@@ -155,15 +185,6 @@ export default function ProcessOperationDetailPage() {
         (list.data || []).map((s: any) => ({
           value: s.id,
           label: `${s.stationNo || ''} ${s.name || ''}`.trim(),
-        })),
-      );
-    });
-    void listMaterials({ pageSize: 200 }).then((res) => {
-      const list = parseApiListResponse(res);
-      setMatOpts(
-        (list.data || []).map((m: any) => ({
-          value: m.id,
-          label: `${m.materialNo || ''} ${m.name || ''}`.trim() || m.id,
         })),
       );
     });
@@ -210,12 +231,14 @@ export default function ProcessOperationDetailPage() {
           toClientKey,
           edgeType,
         })),
-        materials: materials.map(({ materialId, quantity, isCollaboration, kitCheck }) => ({
-          materialId,
-          quantity,
-          isCollaboration,
-          kitCheck,
-        })),
+        materials: materials
+          .filter((m) => m.materialId)
+          .map(({ materialId, quantity, kitCheck, unit }) => ({
+            materialId,
+            quantity,
+            kitCheck,
+            unit: unit ?? null,
+          })),
       });
       if (!isApiSuccess(res)) {
         message.error(getApiErrorMessage(res) || '保存失败');
@@ -233,7 +256,7 @@ export default function ProcessOperationDetailPage() {
       loading={loading}
       title={
         <PageContainerTitleWithBack
-          title={`工序 · ${operation?.operationNo ?? ''}`}
+          title={`工序 · ${operation?.name ? `${operation.name}（${operation?.operationNo ?? ''}）` : operation?.operationNo ?? ''}`}
           backTo="/craft/operations"
         />
       }
@@ -304,6 +327,9 @@ export default function ProcessOperationDetailPage() {
             children: (
               <Card>
                 <Form form={form} layout="vertical" disabled={readonly} style={{ maxWidth: 480 }}>
+                  <Form.Item name="name" label="工序名称">
+                    <Input placeholder="如 外观目视与缺陷标记" maxLength={128} />
+                  </Form.Item>
                   <Form.Item name="category" label="类别">
                     <Select options={OPERATION_CATEGORY_OPTIONS} />
                   </Form.Item>
@@ -593,23 +619,29 @@ export default function ProcessOperationDetailPage() {
           },
           {
             key: 'mats',
-            label: '物料挂载',
+            label: `物料挂载 (${materials.length})`,
             children: (
               <Card
                 extra={
-                  !readonly && (
-                    <Button
-                      size="small"
-                      onClick={() =>
-                        setMaterials((prev) => [
-                          ...prev,
-                          { key: nk('m'), materialId: '', quantity: 1 },
-                        ])
-                      }
-                    >
-                      添加物料
-                    </Button>
-                  )
+                  <Space>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      协作性由物料标签定义，此处不重复设置
+                    </Typography.Text>
+                    {!readonly && (
+                      <Button
+                        size="small"
+                        icon={<PlusOutlined />}
+                        onClick={() =>
+                          setMaterials((prev) => [
+                            ...prev,
+                            { key: nk('m'), materialId: '', quantity: 1 },
+                          ])
+                        }
+                      >
+                        添加物料
+                      </Button>
+                    )}
+                  </Space>
                 }
               >
                 <Table
@@ -619,27 +651,71 @@ export default function ProcessOperationDetailPage() {
                   dataSource={materials}
                   columns={[
                     {
-                      title: '物料',
+                      title: '物料（零件 / 部件）',
                       dataIndex: 'materialId',
-                      render: (v: any, r: any) =>
+                      render: (v: any, r: MatRow) =>
                         readonly ? (
-                          matOpts.find((o) => o.value === v)?.label ?? v
+                          <Space size={4}>
+                            <Typography.Text code>{r.material?.materialNo ?? v}</Typography.Text>
+                            <span>{r.material?.name ?? ''}</span>
+                          </Space>
                         ) : (
-                          <Select
-                            style={{ width: '100%' }}
-                            showSearch
-                            optionFilterProp="label"
-                            options={matOpts}
+                          <MaterialPicker
                             value={v || undefined}
-                            onChange={(val) =>
+                            fallbackLabel={r.material?.materialNo ?? undefined}
+                            onChange={(val, opt) =>
                               setMaterials((prev) =>
                                 prev.map((m) =>
-                                  m.key === r.key ? { ...m, materialId: val } : m,
+                                  m.key === r.key
+                                    ? {
+                                        ...m,
+                                        materialId: val ?? '',
+                                        unit: m.unit ?? opt?.unit ?? '件',
+                                        material: opt
+                                          ? {
+                                              materialNo: opt.materialNo,
+                                              name: opt.name,
+                                              unit: opt.unit,
+                                              role: opt.role,
+                                              tags: opt.tags,
+                                            }
+                                          : null,
+                                        tags: opt?.tags ?? [],
+                                      }
+                                    : m,
                                 ),
                               )
                             }
                           />
                         ),
+                    },
+                    {
+                      title: '类型',
+                      dataIndex: 'tags',
+                      width: 130,
+                      render: (_: any, r: MatRow) => {
+                        const role = (r.tags ?? []).find((t) => t.tagCode?.startsWith('ROLE_'));
+                        const label =
+                          role?.tagCode === 'ROLE_ROOT'
+                            ? '维修主体'
+                            : role?.tagCode === 'ROLE_ASSEMBLY'
+                              ? '部件'
+                              : role?.tagCode === 'ROLE_PART'
+                                ? '零件'
+                                : '—';
+                        return (
+                          <Space size={4} wrap>
+                            <Tag color={label === '部件' ? 'geekblue' : 'cyan'}>{label}</Tag>
+                            {(r.tags ?? [])
+                              .filter((t) => t.tagCode === 'SRC_COLLAB')
+                              .map((t) => (
+                                <Tag key={t.tagCode} color="purple">
+                                  {t.tagName}
+                                </Tag>
+                              ))}
+                          </Space>
+                        );
+                      },
                     },
                     {
                       title: '数量',
@@ -663,22 +739,43 @@ export default function ProcessOperationDetailPage() {
                         ),
                     },
                     {
-                      title: '协作件',
-                      dataIndex: 'isCollaboration',
+                      title: '单位',
+                      dataIndex: 'unit',
+                      width: 80,
+                      render: (v: any) => v || '—',
+                    },
+                    {
+                      title: '齐套校验',
+                      dataIndex: 'kitCheck',
                       width: 90,
                       render: (v: any, r: any) => (
                         <Switch
+                          size="small"
                           disabled={readonly}
                           checked={!!v}
                           onChange={(c) =>
                             setMaterials((prev) =>
-                              prev.map((m) =>
-                                m.key === r.key ? { ...m, isCollaboration: c } : m,
-                              ),
+                              prev.map((m) => (m.key === r.key ? { ...m, kitCheck: c } : m)),
                             )
                           }
                         />
                       ),
+                    },
+                    {
+                      title: 'BOM 位置',
+                      dataIndex: 'bomPath',
+                      width: 240,
+                      render: (_: any, r: MatRow) => {
+                        if (r.matchState === 'BOM_UNKNOWN') {
+                          return <Typography.Text type="secondary">未关联 BOM</Typography.Text>;
+                        }
+                        if (r.matchState === 'NOT_IN_BOM') {
+                          return <Typography.Text type="warning">不在本方案 BOM 中</Typography.Text>;
+                        }
+                        return (
+                          <Typography.Text>{`${r.bomItemNo ?? ''} ${r.bomPath ?? ''}`.trim()}</Typography.Text>
+                        );
+                      },
                     },
                     !readonly
                       ? {
@@ -705,19 +802,61 @@ export default function ProcessOperationDetailPage() {
           },
           {
             key: 'refs',
-            label: '被 BOP 引用',
+            label: `被 BOP 引用 (${refs.length})`,
             children: (
               <Card>
-                <Table
-                  rowKey="id"
+                <Table<Record<string, any>>
+                  rowKey="bopSchemeId"
                   size="small"
+                  loading={loading}
                   dataSource={refs}
                   pagination={false}
+                  locale={{ emptyText: '还没有维修方案引用本工序' }}
                   columns={[
                     {
-                      title: 'BOP 方案 ID',
-                      dataIndex: 'id',
-                      render: (v) => <Link to={`/craft/bop/${v}/edit`}>{v}</Link>,
+                      title: 'BOP 方案',
+                      dataIndex: 'name',
+                      ellipsis: true,
+                      render: (_, r) => {
+                        const methodLabel =
+                          REPAIR_METHOD_OPTIONS.find((o) => o.value === r.repairMethod)?.label ??
+                          r.repairMethod ??
+                          '';
+                        const fallback = `${r.productModel ?? ''} ${methodLabel} v${r.version ?? 1}`.trim();
+                        return (
+                          <Space size={6}>
+                            <Link to={`/craft/bop/${r.bopSchemeId}/edit`}>
+                              {r.name || fallback || r.bopSchemeId}
+                            </Link>
+                            <VersionStatusTag status={r.versionStatus} />
+                          </Space>
+                        );
+                      },
+                    },
+                    {
+                      title: '机型',
+                      dataIndex: 'productModel',
+                      width: 120,
+                      render: (v) => v || '—',
+                    },
+                    {
+                      title: '修理方式',
+                      dataIndex: 'repairMethod',
+                      width: 110,
+                      render: (v) =>
+                        REPAIR_METHOD_OPTIONS.find((o) => o.value === v)?.label ?? v ?? '—',
+                    },
+                    {
+                      title: '版本',
+                      dataIndex: 'version',
+                      width: 80,
+                      render: (v) => `v${v ?? 1}`,
+                    },
+                    {
+                      title: '节点',
+                      dataIndex: 'nodeNos',
+                      width: 140,
+                      render: (v: string[]) => (v?.length ? v.join('、') : '—'),
                     },
                   ]}
                 />

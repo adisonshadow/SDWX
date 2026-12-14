@@ -6,10 +6,16 @@ import cors from 'cors';
 import { config } from './config/env.js';
 import { authRouter } from './routes/auth.routes.js';
 import { crudRouter } from './routes/crud.routes.js';
+import { materialRouter } from './routes/material.routes.js';
 import { craftRouter } from './routes/craft.routes.js';
 import { opRouter } from './routes/op.routes.js';
 import { sortingGuideRouter } from './advanced-line/sorting-guide.routes.js';
 import { callConfigRouter, sessionRouter } from './advanced-line/call.routes.js';
+import { screenRouter } from './advanced-line/screen.routes.js';
+import { mapRouter } from './advanced-line/map.routes.js';
+import { appSettingsRouter } from './routes/appSettings.routes.js';
+import { factoryOrderRouter } from './routes/factoryOrder.routes.js';
+import { systemRouter } from './routes/system.routes.js';
 
 export function createApp(): express.Application {
   const app = express();
@@ -40,8 +46,16 @@ export function createApp(): express.Application {
   app.use('/api/ips', sessionRouter);
   // 业务路由（全部经 authenticate 保护）
   app.use('/api/ips/crud', crudRouter); // 通用 CRUD 代理（全部实体）
+  // 系统管理（组织与用户）：代理 EADAF IAM；需 ips:user:manage；必须在 opRouter 的 router.use(authenticate) 之前
+  app.use('/api/ips/system', systemRouter);
+  // 工厂令号：管理端走用户 JWT，MES/PCS 同步走 x-sync-token；必须挂在带 router.use(authenticate) 的路由之前
+  app.use('/api/ips', factoryOrderRouter);
   app.use('/api/ips', sortingGuideRouter); // 高级产线业务
+  app.use('/api/ips', screenRouter); // 生产大屏
+  app.use('/api/ips', mapRouter); // 产线地图
+  app.use('/api/ips', appSettingsRouter); // 服务端通用配置
   app.use('/api/ips', callConfigRouter);
+  app.use('/api/ips', materialRouter); // 物料主数据（标签/族/替代 + 聚合检索）
   app.use('/api/ips', craftRouter); // 工艺管理编排（优先于 op，覆盖聚合 GET）
   app.use('/api/ips', opRouter); // 业务工作流编排
 

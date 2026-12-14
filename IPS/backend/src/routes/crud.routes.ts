@@ -22,6 +22,31 @@ crudRouter.use(authenticate);
 /** 分页/过滤保留字段（不下发到 EADAF 过滤） */
 const RESERVED_QUERY = new Set(['limit', 'skip', 'page', 'pageSize']);
 
+/**
+ * 受保护实体：只能通过业务编排端点（WBS / 工卡作业 / 排产 / 派工）写入，
+ * 禁止通用 CRUD 的 POST/PATCH/DELETE 绕过状态机、DAG、齐套/必检与 WBS 状态同步。
+ * 读（GET）不受影响。
+ */
+const CRUD_WRITE_PROTECTED = new Set([
+  'production/WorkCard',
+  'production/WorkCardTask',
+  'schedule/WorkCardPlanSlot',
+  'wbs/WbsNode',
+]);
+function rejectProtectedWrite(
+  res: Parameters<typeof fail>[0],
+  meta: { module: string; entity: string },
+): boolean {
+  if (!CRUD_WRITE_PROTECTED.has(`${meta.module}/${meta.entity}`)) return false;
+  fail(
+    res,
+    403,
+    `实体 ${meta.module}/${meta.entity} 禁止通过通用 CRUD 写入，请使用业务端点（工卡作业/WBS/排产/派工）`,
+    null,
+  );
+  return true;
+}
+
 /** 把 query 字符串转成实体字段类型（布尔是最常见的“筛不出数据”原因） */
 function coerceFilterValue(value: unknown): unknown {
   if (value === 'true') return true;
@@ -101,6 +126,7 @@ crudRouter.post('/:module/:entity', async (req, res) => {
   try {
     const meta = resolveEntity(req.params.module, req.params.entity);
     if (!meta) return fail(res, 404, `未知实体: ${req.params.module}/${req.params.entity}`, null);
+    if (rejectProtectedWrite(res, meta)) return;
 
     const body = (req.body ?? {}) as Record<string, unknown>;
     const errors = validateEntityWrite(meta.routePath, body, true);
@@ -121,6 +147,7 @@ crudRouter.patch('/:module/:entity/:id', async (req, res) => {
   try {
     const meta = resolveEntity(req.params.module, req.params.entity);
     if (!meta) return fail(res, 404, `未知实体: ${req.params.module}/${req.params.entity}`, null);
+    if (rejectProtectedWrite(res, meta)) return;
 
     const body = (req.body ?? {}) as Record<string, unknown>;
     const errors = validateEntityWrite(meta.routePath, body, false);
@@ -137,6 +164,7 @@ crudRouter.delete('/:module/:entity/:id', async (req, res) => {
   try {
     const meta = resolveEntity(req.params.module, req.params.entity);
     if (!meta) return fail(res, 404, `未知实体: ${req.params.module}/${req.params.entity}`, null);
+    if (rejectProtectedWrite(res, meta)) return;
 
     await eadafClient.deleteOne(meta.routePath, req.params.id);
     return ok(res, { id: req.params.id, deleted: true });

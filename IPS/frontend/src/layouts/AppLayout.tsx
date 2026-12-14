@@ -11,12 +11,13 @@ import type { MenuDataItem } from '@ant-design/pro-components';
 import { QuestionCircleOutlined } from '@ant-design/icons';
 import { Avatar, Dropdown, Space, Tooltip, Typography } from 'antd';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Suspense } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import AnimatedOutlet from '@/components/AnimatedOutlet';
 import { buildMenuData, findRouteMeta } from '@/routes/config';
 import { resolveMenuIcon } from '@/constants/menu';
 import { useUserStore } from '@/store/useUserStore';
 import { logout } from '@/auth/auth';
+import { request } from '@/utils/request';
 import defaultSettings from '../../config/defaultSettings';
 
 const { Text } = Typography;
@@ -36,7 +37,17 @@ export default function AppLayout() {
   const user = useUserStore((s) => s.user);
 
   const routeMeta = findRouteMeta(location.pathname);
-  const menuData = decorateIcons(buildMenuData());
+  // 「系统管理 → 组织与用户」仅对具备 ips:user:manage（生产准备技术员/超管）的账号显示；
+  // 以实际 BFF 接口判定（与后端同一权限守卫），避免无权限账号看到后可点进报 403。
+  const [canManageOrg, setCanManageOrg] = useState(false);
+  useEffect(() => {
+    request('/api/ips/system/roles')
+      .then(() => setCanManageOrg(true))
+      .catch(() => setCanManageOrg(false));
+  }, []);
+  const menuData = decorateIcons(buildMenuData()).filter(
+    (item) => canManageOrg || item.path !== '/system',
+  );
 
   const handleLogout = () => {
     // 跳 EADAF 单点登出：撤销平台会话，IPS/工位端/通知端一起失效

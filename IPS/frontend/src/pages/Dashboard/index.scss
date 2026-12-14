@@ -1,0 +1,92 @@
+/* 工作台：工厂产线层级 + 故检修理线详图 */
+
+.factory-lines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+
+  &__label {
+    font-size: 12px;
+    color: rgba(0, 0, 0, 0.45);
+  }
+
+  &__meta {
+    font-size: 12px;
+    color: rgba(0, 0, 0, 0.45);
+  }
+}
+
+.quick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+  margin-bottom: 12px;
+  background: #f7fbff;
+  border: 1px solid #e6f0fa;
+  border-radius: 8px;
+
+  &__label {
+    font-size: 12px;
+    font-weight: 600;
+    color: #1f2d3d;
+  }
+}
+
+/* 工位负荷：右侧栏内的紧凑条形列表 */
+.util-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.util-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 14px;
+  font-size: 11px;
+
+  &__no {
+    flex: 0 0 66px;
+    overflow: hidden;
+    font-family: 'Cascadia Mono', Consolas, monospace;
+    font-size: 10px;
+    color: #595959;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__track {
+    flex: 1;
+    height: 7px;
+    overflow: hidden;
+    background: #f0f0f0;
+    border-radius: 4px;
+
+    i {
+      display: block;
+      height: 100%;
+      border-radius: 4px;
+    }
+  }
+
+  &__value {
+    flex: 0 0 30px;
+    font-size: 10.5px;
+    font-weight: 500;
+    color: #434343;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.dashboard-empty {
+  padding: 16px 0;
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.35);
+  text-align: center;
+}

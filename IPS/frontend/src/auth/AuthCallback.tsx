@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Spin, message } from 'antd';
 import { saveAuth, consumeAuthReturnPath } from './auth';
+import { useUserStore } from '@/store/useUserStore';
 
 export default function AuthCallback() {
   const [searchParams] = useSearchParams();
@@ -26,6 +27,8 @@ export default function AuthCallback() {
 
     if (token) {
       saveAuth(token, refreshToken, userInfo);
+      // 用户资料在模块加载之后才写入 sessionStorage，刷新 store 让顶栏立即显示正确用户
+      useUserStore.getState().refresh();
       messageApi.success('登录成功');
       navigate(returnTo, { replace: true });
       return;

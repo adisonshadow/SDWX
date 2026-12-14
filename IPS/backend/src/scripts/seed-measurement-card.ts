@@ -239,7 +239,7 @@ async function main() {
       partName: part.partName,
       model: part.model,
       quantity: 1,
-      status: 'pending',
+      status: 'PENDING',
       barcode: part.barcode,
     });
   }

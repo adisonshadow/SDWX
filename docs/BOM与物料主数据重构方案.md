@@ -1,6 +1,6 @@
 # BOM 与物料主数据重构方案
 
-> **状态**：🆕 方案草案（待评审，未实施）
+> **状态**：✅ 已实施（2026-11-23，P0~P4 全部落地；实施记录见 §12）
 > **日期**：2026-11-23
 > **范围**：IPS 管理端 `工艺管理`（`/craft/bom`）+ `基础配置`（新增物料主数据）；涉及 EADAF `master` / `bom` / `process` / `production` 四个域
 > **触发**：`/craft/bom` 页面评审反馈（物料复用、属性标签化、版本替代、部件引用、工序挂载协作性）
@@ -128,7 +128,7 @@ erDiagram
 | P1 | **属性归物料，用量归节点** | 标签、生产单位、行业编码放 `Material`；数量/单位/项号/引用放 `BomSchemeNode`。节点仅保留「生产单位覆盖」一个例外 |
 | P2 | **多值用标签，互斥用规则** | 可叠加的（大型/协作/关键性）用标签；真正互斥的维度用「标签组的 `exclusive` 约束」或枚举（版本状态）保证唯一 |
 | P3 | **引用即冻结** | 引用其它方案时固定到具体方案版本行，不随对方升版漂移；提供显式「更新引用」 |
-| P4 | **旧字段只降级不删除** | `nodeType`、`isCollaboration` 保留为兼容列，BFF 派生写回/兜底读，全部消费方切换后再议删列 |
+| P4 | **旧字段先降级、验证后再删** | `nodeType` 保留为兼容列（BFF 派生写回/兜底读）；`isCollaboration` 经一轮验证后已删除（2026-11-23） |
 | P5 | **检索在 BFF，平台不假设 LIKE** | EADAF `Find` 只支持等值过滤（`filter` 参数说明为「字段等值」）且 `limit ≤ 100`，标签/关键字检索在 BFF 内存完成并设规模上限 |
 
 ---
@@ -301,7 +301,7 @@ MaterialSeries(SER-TK-SEAL)
 | `materialId` | **统一引用物料**：零件与部件都是物料，类型由标签/结构角色区分 |
 | `quantity` | 保留 |
 | `kitCheck` | 保留 |
-| `isCollaboration` | ❌ **停止录入**（UI 删除、BFF 不再写）。列保留以兼容历史值，读取时忽略 |
+| `isCollaboration` | ❌ **已删除**（2026-11-23：实体字段 + 物理列 + 服务接口一并下线；协作性只看物料标签 `SRC_COLLAB`） |
 | （新）`unit` | 可选，默认取物料单位 |
 | （新）`matchState` | 可选：`MATCHED` / `NOT_IN_BOM` / `BOM_UNKNOWN`，由 BFF 计算（不落库，返回时附带） |
 
@@ -312,7 +312,7 @@ MaterialSeries(SER-TK-SEAL)
 | `Material.nodeType` | 降级 | 标签优先、旧值兜底 | BFF 派生写回（保证旧读） | 全部消费方切标签后（阶段 4 可选） |
 | `BomSchemeNode.nodeType` | 降级 | 同上 | BFF 派生写回 | 同上 |
 | `BomInstanceNode.nodeType` | 降级 | 同上 | 投产时派生 | 同上 |
-| `ProcessOperationMaterial.isCollaboration` | 停用 | 忽略 | 不写 | 阶段 4 可选 |
+| `ProcessOperationMaterial.isCollaboration` | **已删除** | — | — | ✅ 2026-11-23 删除（实体字段/物理列/服务接口） |
 | `Material.independentRepair` | 保留 | 业务字段 | 正常 | — |
 | `Material.outsourceType/outsourceParty` | 保留 | 委外安排（计划属性），与「协作件」标签（加工属性）并存，文档需说明差异 | 正常 | — |
 
@@ -414,7 +414,7 @@ ROLE_PART + TIER_L1 且无 SIZE_* → PRIMARY_PART
 ### 6.4 工序物料挂载
 
 - 选择器支持「零件 / 部件 / 全部」切换，行内显示类型徽标（来自 `ROLE`/`SIZE`/`SRC` 标签）；
-- 删除「协作件」列；`isCollaboration` 不再下发；
+- 删除「协作件」列；`isCollaboration` 字段已整体下线；
 - 新增只读列「BOM 位置」：当 BOP 已关联 BOM 且该物料在展开集中出现时，显示 `1.2.3 主支柱筒体总成/外筒`；未出现则标灰 `不在本方案 BOM 中`；
 - 发布工序时：`NOT_IN_BOM` 仅提示，不阻断（允许工艺上有额外辅料/临时件）。
 
@@ -604,7 +604,7 @@ Tabs：
 
 ### 8.4 工序物料
 
-- `PUT /process-operations/:id/structure` 的 `materials[]` 去掉 `isCollaboration`（保留兼容：传了也忽略）；
+- `PUT /process-operations/:id/structure` 的 `materials[]` 不再接受 `isCollaboration`（字段已删除）；
 - `GET /process-operations/:id` 返回 `materials[]` 增加 `material{materialNo,name,unit,tags}`、`bomPath`、`matchState`。
 
 ---
@@ -667,7 +667,7 @@ Tabs：
 | M4 | `Material` 按旧值回填 `nodeType`（不变），并校验标签与旧值一致 | — |
 | M5 | `BomScheme` 回填 `rootMaterialId`（根节点物料）、`bomNo`（`BOM-{机型}-{主体短码}-{序号}`） | 已有值跳过 |
 | M6 | `BomSchemeNode` 回填 `nodeKind`（有子节点→`ASSEMBLY`，否则 `PART`）、`unit`（取物料）、`sortOrder`（按创建序）、`bizNo`（项号） | 已有值跳过 |
-| M7 | `ProcessOperationMaterial` 审计：导出 `isCollaboration=true` 的 6 条到 `tmp/opmaterial-collab-backup.json`，然后置 `false` | 幂等 |
+| M7 | 历史已执行：`isCollaboration=true` 6 条归档后清零；字段已于 2026-11-23 删除（脚本仅打印跳过） | 幂等 |
 | M8 | 输出汇总（新增/跳过/失败计数） | — |
 
 ### 9.5 演示数据改造
@@ -819,7 +819,7 @@ P4-3  全量回归（4 包 tsc + demo:verify + 手工用例附录 D）
 
 | 旧字段 | 新承载 |
 |--------|--------|
-| `ProcessOperationMaterial.isCollaboration=true` | 物料的 `SRC_COLLAB` 标签（无标签时补写） |
+| `ProcessOperationMaterial.isCollaboration=true` | 物料的 `SRC_COLLAB` 标签（迁移时已补写；原字段已删除） |
 | `Material.binCode` 由 `nodeType` 决定 | 标签优先，`nodeType` 兜底（保持 D-01~D-06 映射） |
 | `BomSchemeNode.name` | 保留（快照），展示优先取物料 `name` |
 
@@ -850,7 +850,57 @@ P4-3  全量回归（4 包 tsc + demo:verify + 手工用例附录 D）
 | [`故检修理线系统技术方案v0.6-IPS实现版.md`](故检修理线系统技术方案v0.6-IPS实现版.md) | §4.2 实体总览（14 域 51 实体 → 14 域 54 实体）、§4.3 关系图、§5.2 页面表（BOM 编辑、物料主数据）、§11 实现差距 |
 | [`EADAF数据结构设计-IPS.md`](EADAF数据结构设计-IPS.md) | 第 1 节 routePath 清单 + 新实体/字段 |
 | [`部署与联调手册.md`](部署与联调手册.md) | §10.1 新增字段表（追加本方案）、新增迁移脚本命令、服务脚本改造提醒 |
-| [`IPS-问题与风险清单.md`](IPS-问题与风险清单.md) | 登记 IPS-080 ~ IPS-086，修复后回填 |
+| [`IPS-问题与风险清单.md`](IPS-问题与风险清单.md) | IPS-080~086 按用户决定**不登记**台账（缺陷与修复记录见本文档 §3 与 §12） |
 | [`docs/README.md`](README.md) | 「方案与基线」表增加本文档；实现后状态改为 ✅ |
 | `IPS/docs/entities.ts` / `enums.ts` | 新增实体与字段（spec 侧同步） |
 | `IPS/docs/工艺管理模块 页面与功能描述.md` | §1.2 BOM 结构编辑（节点类型/标签/引用/明细）、§2.2 附属挂载·物料（去掉协作性） |
+
+## 12. 实施记录（2026-11-23）
+
+### 12.1 落地清单
+
+| 层 | 产物 |
+|----|------|
+| EADAF 模型 | 新实体 `MaterialTag`（16 条字典）/`MaterialSeries`/`MaterialSubstitution`；`Material`+8、`BomScheme`+2、`BomSchemeNode`+6、`BomInstanceNode`+4、`ProcessOperationMaterial`+1 字段；每个新实体 4 个数据 API 服务（共 12 个，已发布） |
+| 建模脚本 | `IPS/backend/src/scripts/provision-material-bom-model.ts`（幂等，默认 dry-run；`--apply` 建实体/字段/服务 + 物化）；新增 `fields:meta` 生成 `demo-fields.ts` |
+| 迁移脚本 | `IPS/backend/src/scripts/migrate-material-bom-model.ts`（M1~M8，已执行：16 标签、19 物料回填 tagCodes、3 方案 bomNo/root、20 节点 nodeKind/项号/单位、6 条工序物料协作性归档后清零） |
+| BFF | 新路由 `routes/material.routes.ts`（物料/标签/族/替代 + 引用统计）；`lib/materialTags.ts`（标签常量/派生/校验）、`lib/materialService.ts`（字典缓存/被引用索引/DTO/写入规范化）、`lib/bomTree.ts`（树解析/校验 R1~R12/展开/项号/环检测）；`craft.routes.ts` BOM 段重写（tree/flat/validate/impact/refs/refresh/promote-node）；`op.routes.ts` 投产按展开表冻结实例；`sorting-guide.routes.ts` 改用展开树；BOP 克隆校验改用展开集 |
+| 前端 | 新页面 `/master/materials`（列表）、`/master/materials/:id`（5 tabs）、`/master/material-tags`（字典）；组件 `MaterialPicker`/`TagSelect`/`TagBadges`/`MaterialEditDrawer`；BOM 编辑页重做（工具条 + 树 + 属性 + 明细清单 + 校验抽屉 + 引用选择器 + 批量粘贴）；BOM 列表增方案编码/主体/引用关系弹窗；工序详情物料挂载改造 |
+| 演示数据 | 5 个 BOM 方案（含部件方案 `BOM-A320-STRUT-001` 被 2 个方案引用）、24 节点（2 个 REF）、21 物料（含版本族 TK-2021/2024）、16 标签、1 族、1 替代关系 |
+| 校验 | `verify-demo.ts` 新增 `[物料与 BOM 模型]` 14 项断言（角色标签唯一、标签在字典、节点单位/nodeKind、方案编码唯一、主体有效、REF 非叶、REF 已发布、无环、深度≤6、展开含引用子件、实例含出现路径、工序无协作性、存在等效关系） |
+
+### 12.2 实施中的偏差（与草案不同处）
+
+| # | 偏差 | 原因 | 处理 |
+|---|------|------|------|
+| 1 | `ProcessOperationMaterial.isCollaboration` **已整体删除**（实体字段 + 物理列 + 服务接口） | 初次实施时被「参数校验」拦下，误判为实体 `nullable:false` 且平台无法改模型。**复核后定位为服务级 `requestParameterInterface` 陈旧**（平台对带接口的服务以接口为准重建 zod）；另有物理列 `NOT NULL` 无默认值的问题 | ① 新增 `sync-service-interfaces.ts` 并按实体字段重建全部 IPS 服务的 Create/Update 接口；② 物理列先 `SET DEFAULT false` + `DROP NOT NULL` 过渡，确认无兼容写后**直接 `DROP COLUMN`**；③ 从 seed/BFF/类型/spec/契约快照全部移除该字段。详见 §12.4 |
+| 2 | 新增 `POST /bom-schemes/:id/promote-node` | 草案标为阶段 3 可选，实现成本低且让「引用部件」有演进出口 | 已实现：把子树提升为独立方案，原节点自动改 REF |
+| 3 | `BOM-A320-MLG-REV-001` 演示方案 | 需要第二个引用方证明「一处维护、两处复用」 | 已加入演示数据（DRAFT） |
+| 4 | 节点 `refSchemeId` 在实例中记录所有节点的来源方案 | 便于追溯，而非只标 REF | 语义为「定义所属方案」，非 REF 行为本方案 |
+| 5 | 平台建模后需重启 EADAF 后端 | 实体字段缓存不刷新（与部署手册 §10 一致） | 已在脚本与文档中提示 |
+| 6 | 顺带修复 `POST /process-operations` 缺 `category`、BOP 创建/克隆/节点复制传 `null` | 服务接口同步后，`NOT NULL 且无默认值` 字段变为必填（原先被宽松接口掩盖）；null 也被网关拒绝 | BFF 显式补 `category: 'ROUTINE'`；BOP 相关写入统一走 `omitNullish` |
+
+### 12.3 回归结果
+
+- `@ips/backend` / `@ips/frontend` / `@fmms/web-bff` / `@fmms/web` / `@fmms/shared` typecheck 通过；
+- `seed:demo` 重建成功（工位 11 / 物料 21 / 标签 16 / BOM 5 方案 24 节点 / 令号 3 / 工卡 46 …）；
+- `demo:verify` **PASS**（含新增 14 项物料/BOM 断言）；
+- 接口实测：BOM 树（含 REF 只读子件）/ 明细展开（13 行，4 行引用）/ 校验（仅 PART_UNDER_ROOT 提示）/ 影响面 / 物料标签筛选 / 替代关系 / 物料按型号搜索 / 分拣引导分类含引用子件 / 工序物料 BOM 位置匹配 / 投产生成展开实例（13 节点，含 `occurrencePath`、累乘数量）；
+- 服务接口同步后全量复查：**165 个 IPS 数据 API 服务的 `requestParameterInterface` 与实体字段语义一致（0 差异）**；`POST /process-operations` + 保存结构（含物料挂载、不带 `isCollaboration`）实测通过。
+
+### 12.4 校验分层与服务接口同步（对「schema 校验升级」的澄清）
+
+EADAF 上有三层与写入相关的约束，此前只对齐了其中两层，因此出现「模型改了、校验还是旧的」：
+
+| 层 | 载体 | 谁在维护 | 本轮状态 |
+|----|------|----------|----------|
+| 实体模型 | `PUT /business-data/entities/:id/fields` + 物化 | `provision-material-bom-model.ts` | ✅ 新字段/可空性已生效 |
+| **服务参数接口** | 每个服务的 `requestParameterInterface`（平台用 `mergeInterfaceIntoZod` 以它为准重建 zod） | 新增 `sync-service-interfaces.ts` | ✅ 165 个服务全部对齐（此前 8 个实体 10 个服务缺新字段） |
+| BFF 写入校验 | `schemaMeta.ts`（由 `docs/apis.json` 生成） | `pnpm --filter @ips/backend run schema:meta` | ✅ 已重生成（55 实体） |
+
+要点（已写入部署手册 §10.1）：
+
+1. **PATCH 服务会把状态置回 `draft`，必须紧跟 publish**，否则调用方 403「API 服务未发布」；
+2. 接口重建规则：`nullable=false` 且**无库默认值** → 必填；可空或带默认值 → 可选；`created_at/updated_at` 不进接口；枚举字段保留 `getADBEnumByCode` 别名；
+3. 物化只 `CREATE TABLE`/`ADD COLUMN`，**不 ALTER / 不删列**；历史 `NOT NULL` 列需一次性 DDL（先 `SET DEFAULT` + `DROP NOT NULL` 过渡），**下线字段**则需 `ALTER TABLE ... DROP COLUMN IF EXISTS ...`（本轮已对 `ProcessOperationMaterial.isCollaboration` 执行，随后重建接口清掉字段）；
+4. **IPS 应用令牌可以直接调用** `/business-data/entities`、`/materialization/execute`、`/admin/api-services`（读/写/发布都实测通过），**不需要平台用户令牌**；只有登录验证码（`LOGIN_VERIFY_ENABLED=true`）会挡住 admin 密码登录，与建模权限无关。`provision` 脚本已改为优先用应用令牌。

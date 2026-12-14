@@ -56,3 +56,7 @@ coverage/
 
 # local scratch
 .tmp/
+
+# IPS BFF 运行时配置（服务端通用设置，本机/部署环境各自维护）
+IPS/backend/data/
+

@@ -100,8 +100,68 @@ export interface Product extends IpsBaseEntity {
 /** ips:master:Material 物料 */
 export interface Material extends IpsBaseEntity {
   materialNo: string;
+  /** 兼容列：由标签派生写回（新数据勿直接编辑），取值见 MaterialNodeType */
   nodeType: string; // MaterialNodeType
   independentRepair: boolean;
+  /** 规格 */
+  spec?: string | null;
+  /** 型号/图号（版本族内的具体型号，如 TK-2024-A1） */
+  modelNo?: string | null;
+  /** 行业统一编码（航材目录/行业标准件号） */
+  industryCode?: string | null;
+  /** 生产单位（承制单位） */
+  manufacturer?: string | null;
+  /** 计量单位 */
+  unit?: string | null;
+  /** 标签编码串（逗号分隔），如 ROLE_PART,SIZE_LARGE,SRC_COLLAB */
+  tagCodes?: string | null;
+  /** 所属物料族 */
+  seriesId?: string | null;
+  /** 是否启用 */
+  enabled?: boolean | null;
+  /** 委外属性（默认委外安排，计划属性） */
+  outsourceType?: string | null;
+  /** 默认委外方 */
+  outsourceParty?: string | null;
+  /** 默认货位 */
+  binCode?: string | null;
+}
+
+/** ips:master:MaterialTag 物料标签字典 */
+export interface MaterialTag extends IpsBaseEntity {
+  tagCode: string;
+  tagName: string;
+  /** ROLE / SIZE / SOURCE / CRITICALITY / OTHER */
+  tagGroup?: string | null;
+  /** 组内互斥（同组最多选 1 个） */
+  exclusive?: boolean | null;
+  color?: string | null;
+  sortOrder?: number | null;
+  enabled?: boolean | null;
+}
+
+/** ips:master:MaterialSeries 物料族（同一件不同型号的容器） */
+export interface MaterialSeries extends IpsBaseEntity {
+  seriesCode: string;
+  seriesName?: string | null;
+  baseNo?: string | null;
+  category?: string | null;
+  enabled?: boolean | null;
+}
+
+/** ips:master:MaterialSubstitution 物料替代/互换关系 */
+export interface MaterialSubstitution extends IpsBaseEntity {
+  substitutionNo: string;
+  fromMaterialId: string;
+  toMaterialId: string;
+  /** EQUIVALENT 等效互换（双向）/ UPGRADE 新版替旧（单向）/ TEMPORARY 临时替代（单向） */
+  relationType: string;
+  scopeModel?: string | null;
+  scopeBatch?: string | null;
+  effectiveFrom?: string | null;
+  effectiveTo?: string | null;
+  approvalNo?: string | null;
+  enabled?: boolean | null;
 }
 
 /** ips:master:Workstation 工位 */
@@ -181,8 +241,9 @@ export interface ProcessOperationMaterial extends IpsBaseEntity {
   operationId: string;
   materialId: string;
   quantity?: string | number;
-  isCollaboration?: boolean;
   kitCheck?: boolean;
+  /** 计量单位（默认取物料 unit） */
+  unit?: string | null;
 }
 
 // ═══════════════════════════════════════════
@@ -293,15 +354,32 @@ export interface BomScheme extends IpsBaseEntity {
   productModel: string;
   version?: number;
   versionStatus?: string; // VersionStatus
+  /** 方案编码（唯一，如 BOM-MLG-A320-001） */
+  bomNo?: string | null;
+  /** 适用主体物料（根节点物料） */
+  rootMaterialId?: string | null;
 }
 
 /** ips:bom:BomSchemeNode BOM 方案节点 */
 export interface BomSchemeNode extends IpsBaseEntity {
   bomSchemeId: string;
   materialId?: string | null;
+  /** 兼容列：由物料标签派生写回，前端不再直接编辑 */
   nodeType: string; // MaterialNodeType
   quantity?: string | number;
   parentId?: string | null;
+  /** PART 零件 / ASSEMBLY 部件（本方案内展开）/ REF 部件引用（其它方案的非叶节点） */
+  nodeKind?: string | null; // BomNodeKind
+  /** 仅 REF：被引用节点所属方案（即冻结的版本） */
+  refBomSchemeId?: string | null;
+  /** 仅 REF：被引用节点 */
+  refBomNodeId?: string | null;
+  /** 本节点用量单位（默认取物料 unit，可覆盖） */
+  unit?: string | null;
+  /** 同级排序 */
+  sortOrder?: number | null;
+  /** 生产单位覆盖（可空=继承物料） */
+  sourceManufacturer?: string | null;
 }
 
 // ═══════════════════════════════════════════
@@ -312,6 +390,20 @@ export interface BomSchemeNode extends IpsBaseEntity {
 export interface FactoryOrder extends IpsBaseEntity {
   factoryOrderNo: string;
   aircraftRef?: string | null;
+  /** 来源：MES / PCS / MANUAL（手工创建） */
+  source?: 'MES' | 'PCS' | 'MANUAL' | string | null;
+  /** 型号 */
+  model?: string | null;
+  /** 履历本编号（旧数据/MES、PCS 同步兼容；页面「质量履历本」走文件上传） */
+  historyBookNo?: string | null;
+  /** 质量履历本文件（EADAF 对象存储 objectId） */
+  historyBookObjectId?: string | null;
+  /** 质量履历本文件名 */
+  historyBookFileName?: string | null;
+  /** 扩展信息（可变 JSON 字符串） */
+  extInfo?: string | null;
+  /** 最近同步时间 */
+  syncedAt?: string | null;
 }
 
 /** ips:production:WorkshopOrder 车间令号 */
@@ -338,8 +430,17 @@ export interface BomInstanceNode extends IpsBaseEntity {
   bomInstanceId: string;
   parentId?: string | null;
   materialId?: string | null;
+  /** 兼容列：由物料标签派生写回 */
   nodeType: string; // MaterialNodeType
   quantity?: string | number;
+  /** 出现路径（如 /root/strut/outcyl） */
+  occurrencePath?: string | null;
+  /** 该节点定义所属方案（REF 展开后为被引用方案） */
+  refSchemeId?: string | null;
+  /** 展开深度（0 = 根） */
+  depth?: number | null;
+  /** 单位 */
+  unit?: string | null;
 }
 
 /** ips:production:BopInstance BOP 实例 */

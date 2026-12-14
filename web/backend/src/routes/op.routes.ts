@@ -3,7 +3,8 @@
  *
  * 所有路由经 authenticate 中间件保护。
  * 数据存取经 repositories → EADAFClient → IPS（routePath 格式 IPS/{scope}/{Entity}）。
- * PCS 上报已移除 — 由 EADAF Hook 监听数据变更触发，见 docs/PCS上报触发说明.md
+ * PCS 上报：BFF 在关键事件后主动推送（见 lib/pcsReporter.ts 与 docs/PCS上报触发说明.md；
+ * 配置 PCS_CALLBACK_URL 或 data/pcs-callback.json 后生效，未配置静默跳过）。
  */
 import { Router } from 'express';
 import { authenticate, resolveSession } from '../middleware/auth.js';
@@ -13,6 +14,7 @@ import * as inventoryService from '../services/inventory.js';
 import { DomainError } from '../errors.js';
 import { eadafClient, EadafError } from '../eadaf/EADAFClient.js';
 import { bffOrigin } from '../utils/publicOrigin.js';
+import { firePcsReport } from '../lib/pcsReporter.js';
 import {
   MeasurementAdapterError,
   dispatchMeasurementTask,
@@ -106,11 +108,13 @@ opRouter.get('/workcards', async (req, res) => {
     const result = await repo.workCardRepo.list({
       stationType: req.query.station_type as string | undefined,
       status: req.query.status as string | undefined,
+      workstationId: req.query.workstation_id as string | undefined,
     });
+    const enriched = await repo.enrichWorkCards(result.items);
     res.json({
       code: 200,
       message: 'success',
-      data: { ...result, items: result.items.map(withNumericProgress) },
+      data: { ...result, items: enriched.map(withNumericProgress) },
     });
   } catch (e) {
     handleError(res, e);
@@ -122,7 +126,7 @@ opRouter.get('/workcards/:id', async (req, res) => {
     const id = req.params.id;
     const work_card = await repo.workCardRepo.get(id);
     if (!work_card) return res.status(404).json({ code: 404, message: '工卡不存在', data: null });
-    const [parts, wbsNode, inspectionRecords, workSteps, repairScheme] = await Promise.all([
+    const [parts, wbsNode, inspectionRecords, workSteps, repairScheme, inspectionItems] = await Promise.all([
       repo.workCardPartRepo.listByCard(id).then((r) => r.items).catch(() => []),
       work_card.wbs_node_id
         ? repo.wbsNodeRepo.get(work_card.wbs_node_id).catch(() => null)
@@ -135,21 +139,23 @@ opRouter.get('/workcards/:id', async (req, res) => {
           ? repo.workStepRepo.listByWbs(work_card.wbs_node_id).then((r) => r.items).catch(() => [])
           : Promise.resolve([]),
       repo.repairSchemeOfCard(id).catch(() => null),
+      repo.inspectionItemRepo.listByWorkCard(id).then((r) => r.items).catch(() => []),
     ]);
+    const [enrichedCard] = await repo.enrichWorkCards([work_card]);
     let inspection_result: InspectionResultData | undefined;
     if (inspectionRecords.length > 0) {
-      const items = await repo.inspectionItemRepo.listByWorkCard(id).then((r) => r.items).catch(() => []);
-      inspection_result = await repo.recordsToInspectionResult(inspectionRecords, items);
+      inspection_result = await repo.recordsToInspectionResult(inspectionRecords, inspectionItems);
     }
     res.json({
       code: 200,
       message: 'success',
       data: {
-        work_card: { ...withNumericProgress(work_card), inspection_result },
+        work_card: { ...withNumericProgress(enrichedCard ?? work_card), inspection_result },
         parts,
         wbs_node: wbsNode,
         work_steps: workSteps,
         repair_scheme: repairScheme,
+        inspection_items: inspectionItems,
       },
     });
   } catch (e) {
@@ -161,6 +167,34 @@ opRouter.get('/workcards/:id', async (req, res) => {
 opRouter.post('/workcards/:id/accept', async (req, res) => {
   try {
     const id = req.params.id;
+    const card = await repo.workCardRepo.get(id);
+    if (!card) return res.status(404).json({ code: 404, message: '工卡不存在', data: null });
+    // 用 EADAF 原始状态判断：mapped pending 混合了 PENDING_EFFECTIVE / KIT_SUSPENDED / LOAD_SUSPENDED 等
+    const rawStatus = await repo.getRawCardStatus(id);
+    if (rawStatus === 'REPAIRING' || card.status === 'in_progress') {
+      return res.status(409).json({ code: 409, message: '工卡已接受，无需重复接受', data: null });
+    }
+    if (card.status === 'completed' || card.status === 'cancelled') {
+      return res.status(409).json({ code: 409, message: `工卡当前状态 ${card.status}，不能接受`, data: null });
+    }
+    if (rawStatus && !['PENDING_ACCEPT', 'PENDING_REPAIR'].includes(rawStatus)) {
+      const hint =
+        rawStatus === 'PENDING_EFFECTIVE'
+          ? '工卡尚未生效（待生效），请先在 IPS 工卡作业/排产派工生效后再接受'
+          : rawStatus === 'KIT_SUSPENDED' || rawStatus === 'LOAD_SUSPENDED'
+            ? `工卡已挂起（${rawStatus}），请先恢复后再接受`
+            : `工卡当前状态 ${rawStatus}，不能接受`;
+      return res.status(409).json({ code: 409, message: hint, data: null });
+    }
+    // 前序工卡未完成时不能接受（工卡依赖 DAG）
+    const blockers = await repo.cardPredecessorBlockers(id);
+    if (blockers.length > 0) {
+      return res.status(409).json({
+        code: 409,
+        message: `前序工卡未完成，不能接受：${blockers.map((b) => b.label).join('、')}`,
+        data: null,
+      });
+    }
     const now = new Date().toISOString();
     const operatorId = req.user?.user_id ?? req.user?.id ?? 'unknown';
     const operatorName = req.user?.name ?? req.user?.username ?? '';
@@ -170,6 +204,15 @@ opRouter.post('/workcards/:id/accept', async (req, res) => {
       start_time: now,
       accept_operator_id: operatorId,
       accept_operator_name: operatorName,
+    });
+    await repo.syncOrderStatusAfterCardChange(id, 'REPAIRING');
+    firePcsReport('workcard.accepted', {
+      workCardNo: card.card_code ?? null,
+      status: 'REPAIRING',
+      acceptedAt: now,
+      repairStartedAt: now,
+      acceptOperatorName: operatorName || null,
+      stationType: card.station_type ?? null,
     });
     const updated = await repo.workCardRepo.get(id);
     opHub.broadcast({ type: WS_EVENTS.WORKCARD_STATUS_CHANGED, payload: { id, status: 'in_progress', operator: operatorName } });
@@ -204,6 +247,27 @@ opRouter.post('/workcards/:id/submit', async (req, res) => {
     if (card.status === 'completed' || card.status === 'cancelled') {
       return res.status(409).json({ code: 409, message: `工卡当前状态 ${card.status}，不能提交`, data: null });
     }
+    if (card.status !== 'in_progress') {
+      return res.status(409).json({ code: 409, message: '工卡尚未接受，请先接受后再提交', data: null });
+    }
+    // 前序工卡未完成时不能提交
+    const blockers = await repo.cardPredecessorBlockers(id);
+    if (blockers.length > 0) {
+      return res.status(409).json({
+        code: 409,
+        message: `前序工卡未完成，不能提交：${blockers.map((b) => b.label).join('、')}`,
+        data: null,
+      });
+    }
+    // 齐套未满足时不能提交（与 IPS 管理端提交/恢复同口径）
+    const kitBlockers = await repo.cardKitBlockers(id);
+    if (kitBlockers.length > 0) {
+      return res.status(400).json({
+        code: 400,
+        message: `齐套未满足（缺 ${kitBlockers.length} 项：${kitBlockers.slice(0, 3).join('、')}），不能提交`,
+        data: null,
+      });
+    }
     const now = new Date().toISOString();
     const updateBody: Record<string, unknown> = {
       status: 'completed',
@@ -211,10 +275,17 @@ opRouter.post('/workcards/:id/submit', async (req, res) => {
       progress: 100,
     };
 
-    if (req.body?.inspection_result) {
+    const incoming = req.body?.inspection_result as InspectionResultData | undefined;
+    // 先校验（含本次提交的检验结果）→ 通过后再保存记录，避免校验失败仍留下检验记录/工步状态
+    const stepCheck = await repo.validateAndSyncCardSteps(id, incoming);
+    if (!stepCheck.ok) {
+      return res.status(400).json({ code: 400, message: stepCheck.message ?? '强制检验未通过，不能提交', data: null });
+    }
+
+    if (incoming) {
       const operatorId = req.user?.user_id ?? req.user?.id;
       const operatorName = req.user?.name ?? req.user?.username;
-      await repo.saveInspectionResultData(id, req.body.inspection_result as InspectionResultData, {
+      await repo.saveInspectionResultData(id, incoming, {
         id: operatorId,
         name: operatorName,
       });
@@ -230,6 +301,15 @@ opRouter.post('/workcards/:id/submit', async (req, res) => {
     }
 
     await repo.workCardRepo.update(id, updateBody);
+    await repo.syncOrderStatusAfterCardChange(id, 'REPAIR_DONE');
+    firePcsReport('workcard.completed', {
+      workCardNo: card.card_code ?? null,
+      status: 'REPAIR_DONE',
+      repairFinishedAt: now,
+      stationType: card.station_type ?? null,
+      qualifiedCount: updateBody.qualified_parts ?? null,
+      unqualifiedCount: updateBody.unqualified_parts ?? null,
+    });
     const updated = await repo.workCardRepo.get(id);
     opHub.broadcast({ type: WS_EVENTS.WORKCARD_STATUS_CHANGED, payload: { id, status: 'completed' } });
     res.json({ code: 200, message: 'success', data: updated });
@@ -264,7 +344,19 @@ opRouter.get('/workcards/:id/parts', async (req, res) => {
 opRouter.patch('/parts/:partId', async (req, res) => {
   try {
     const body = req.body as { status?: PartStatus; disposal_result?: import('@fmms/shared').DisposalResult };
+    const allParts = await repo.workCardPartRepo.listAll().catch(() => ({ items: [] as Array<Record<string, any>>, total: 0 }));
+    const before = allParts.items.find((p) => p.id === req.params.partId);
     await repo.workCardPartRepo.update(req.params.partId, body);
+    if (body.disposal_result) {
+      firePcsReport('part.disposed', {
+        partId: req.params.partId,
+        workCardId: before?.work_card_id ?? null,
+        partCode: before?.part_code ?? null,
+        partName: before?.part_name ?? null,
+        quantity: before?.quantity ?? null,
+        disposalResult: body.disposal_result,
+      });
+    }
     opHub.broadcast({
       type: WS_EVENTS.PART_STATUS_CHANGED,
       payload: { id: req.params.partId, ...body },

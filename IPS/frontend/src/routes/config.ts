@@ -28,6 +28,7 @@ export const appRouteMeta: AppRouteMeta[] = [
 
   // ===== 计划排产 =====
   { path: '/plan', name: '计划排产', icon: 'ScheduleOutlined' },
+  { path: '/plan/factory-orders', name: '工厂令号', icon: 'ProfileOutlined' },
   { path: '/plan/orders', name: '令号投产', icon: 'DeploymentUnitOutlined' },
   { path: '/plan/orders/launch', name: '令号投产向导', hideInMenu: true, noContentPadding: true },
   { path: '/plan/orders/:id', name: '令号详情', hideInMenu: true },
@@ -81,6 +82,8 @@ export const appRouteMeta: AppRouteMeta[] = [
 
   // ===== 高级产线业务 =====
   { path: '/line', name: '高级产线业务', icon: 'AppstoreOutlined' },
+  { path: '/line/screen', name: '生产大屏', icon: 'FundProjectionScreenOutlined' },
+  { path: '/line/screen/display', name: '网页大屏', hideInMenu: true, noContentPadding: true },
   { path: '/line/sorting-guide', name: '分拣可视化引导管理' },
   { path: '/line/call-types', name: '呼叫类型' },
   { path: '/line/call-logs', name: '呼叫流水' },
@@ -88,9 +91,18 @@ export const appRouteMeta: AppRouteMeta[] = [
 
   // ===== 基础配置 =====
   { path: '/master', name: '基础配置', icon: 'SettingOutlined' },
+  { path: '/master/general-settings', name: '通用设置', icon: 'ToolOutlined' },
   { path: '/master/area-types', name: '区站分类' },
   { path: '/master/workstations', name: '工位配置' },
+  { path: '/master/materials', name: '物料主数据', icon: 'TagsOutlined' },
+  { path: '/master/materials/:id', name: '物料详情', hideInMenu: true },
+  { path: '/master/material-tags', name: '物料标签' },
+  { path: '/master/material-series', name: '物料族' },
   { path: '/master/measurement-equipment', name: '测量设备', icon: 'ExperimentOutlined' },
+
+  // ===== 系统管理 =====
+  { path: '/system', name: '系统管理', icon: 'SettingOutlined' },
+  { path: '/system/org', name: '组织与用户', icon: 'TeamOutlined' },
 ];
 
 /** 精确 / 动态 / 最长前缀匹配路由元数据 */

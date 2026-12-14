@@ -9,6 +9,7 @@ import {
 import { VersionStatusTag } from '@/components/craft/VersionStatusTag';
 
 export const bopSchemeColumns: ProColumns<Record<string, any>>[] = [
+  { title: '方案名称', dataIndex: 'name', width: 200, ellipsis: true, hideInSearch: true },
   { title: '装备型号', dataIndex: 'productModel', width: 140, copyable: true },
   {
     title: '修理方式',
@@ -30,5 +31,5 @@ export const bopSchemeColumns: ProColumns<Record<string, any>>[] = [
     valueEnum: VERSION_STATUS_VALUE_ENUM,
     render: (_, r) => <VersionStatusTag status={r.versionStatus} />,
   },
-  { title: '更新时间', dataIndex: 'updatedAt', valueType: 'dateTime', width: 170, hideInSearch: true },
+  { title: '更新时间', dataIndex: 'updated_at', valueType: 'dateTime', width: 170, hideInSearch: true },
 ];

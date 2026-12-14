@@ -107,6 +107,39 @@ export class EADAFClient {
   // ============ 业务数据 API ============
 
   /**
+   * 内置平台 API（/api/v1/users、/api/v1/departments、/api/v1/roles、/api/v1/applications 等）。
+   * 使用应用令牌（需在 EADAF 应用 builtin_api_scope 中开通对应权限码）；
+   * 返回 data 字段；非 2xx 或 {code>=400} 抛出带 status 的错误，便于路由层透传。
+   */
+  async builtin<T = unknown>(
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+    path: string,
+    body?: unknown,
+  ): Promise<T> {
+    const res = await this.authedFetch(path, {
+      method,
+      ...(body !== undefined
+        ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+        : {}),
+    });
+    const text = await res.text();
+    let json: { code?: number; message?: string; data?: unknown } | null = null;
+    try {
+      json = JSON.parse(text) as { code?: number; message?: string; data?: unknown };
+    } catch {
+      json = null;
+    }
+    if (!res.ok || (json && typeof json.code === 'number' && json.code >= 400)) {
+      const message = json?.message || `EADAF ${method} ${path} 失败（HTTP ${res.status}）`;
+      // EADAF 部分内置 API 用 HTTP 200 + body.code=400/409 表达业务错误；优先保留业务状态码
+      const bodyCode = typeof json?.code === 'number' ? json.code : 0;
+      const status = res.status >= 400 ? res.status : bodyCode >= 400 ? bodyCode : 502;
+      throw Object.assign(new Error(message), { status, eadaf: json });
+    }
+    return (json?.data ?? json) as T;
+  }
+
+  /**
    * 查询 (Find) — 对齐 EADAF Skill ≥1.1.2
    *
    * GET /api/v1/data/{routePath}Find?limit=&skip=&filter=...

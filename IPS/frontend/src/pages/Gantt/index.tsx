@@ -1,14 +1,22 @@
 /**
- * 令号甘特图
+ * 令号甘特图（排产可视化）
  *
- * 多令号选择 → GET /gantt/workshop-order/:id → 按天/周/月时间轴展示工卡条带（状态着色）。
- * 可选显示 DAG 前置标记（强制前置边）。
+ * 形态：按「天 × 上午/下午」半天格子展示；工卡占格，不画浮动小条。
+ * - 不用先选令号：按「今天 − 回看天数（通用设置）」开窗，历史已完成/取消的自动带入；
+ * - 工卡优先按 WorkCardPlanSlot（真实排产时段）渲染；无时段的卡（如非例行插单）按 plannedDate+工时兜底估算；
+ *   待生效（PENDING_EFFECTIVE）占位不画成已排；
+ * - 周六/周日按排产规则、通用设置里的节假日整列置灰；今天整列红色标记并自动聚焦；
+ * - 左侧只显示卡号 + 状态色条，悬停看详情（名称/令号/状态/工位/计划/前置）。
  */
-import { LinkOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import dayjs, { type Dayjs } from 'dayjs';
 import { PageContainer } from '@ant-design/pro-components';
 import {
+  Alert,
   Button,
   Card,
+  Checkbox,
   Empty,
   Segmented,
   Select,
@@ -16,40 +24,33 @@ import {
   Switch,
   Tag,
   Tooltip,
+  Typography,
 } from 'antd';
-import dayjs, { type Dayjs } from 'dayjs';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { usePatchSearchParams } from '@/hooks/useUrlQueryState';
-import { crudList } from '@/services/crud';
-import { getGanttByOrder } from '@/services/gantt';
 import {
-  getApiData,
-  getApiErrorMessage,
-  isApiSuccess,
-  parseApiListResponse,
-} from '@/utils/apiResponse';
-import { message } from '@/utils/antdAppApis';
+  LinkOutlined,
+  ReloadOutlined,
+  ScheduleOutlined,
+  SettingOutlined,
+} from '@ant-design/icons';
+import type { GanttCardRow, GanttOverview } from '@/services/gantt';
+import { getGanttOverview } from '@/services/gantt';
+import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
+import { DEFAULT_APP_SETTINGS, getAppSettings, type AppSettings } from '@/services/appSettings';
+import { useIpsWebSocket } from '@/hooks/useIpsWebSocket';
+import { WS_EVENTS } from '@fmms/shared/ips';
 import './index.scss';
 
-type Zoom = 'day' | 'week' | 'month';
+const { Text } = Typography;
 
-interface OrderOption {
-  label: string;
-  value: string;
-  workshopOrderNo?: string;
-}
+type Density = 'large' | 'medium' | 'small';
+type HalfDay = 'AM' | 'PM';
 
-interface GanttBar {
-  id: string;
-  workCardNo: string;
-  orderId: string;
-  orderLabel: string;
-  status?: string;
-  start: Dayjs;
-  end: Dayjs;
-  predCount: number;
-}
+const LEFT_WIDTH = 220;
+/** 缩放档位：每半天格宽度（px） */
+const HALF_WIDTH: Record<Density, number> = { large: 50, medium: 32, small: 20 };
+const HALF_HOURS = 4;
+const MAX_SLOTS_PER_CARD = 40;
+const WEEKDAY_LABEL = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 const STATUS_COLOR: Record<string, string> = {
   PENDING_EFFECTIVE: '#8c8c8c',
@@ -59,7 +60,7 @@ const STATUS_COLOR: Record<string, string> = {
   KIT_SUSPENDED: '#ff4d4f',
   LOAD_SUSPENDED: '#ff4d4f',
   REPAIR_DONE: '#52c41a',
-  CANCELLED: '#d9d9d9',
+  CANCELLED: '#bfbfbf',
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -73,202 +74,340 @@ const STATUS_LABEL: Record<string, string> = {
   CANCELLED: '已取消',
 };
 
-function resolveBarDates(
-  card: Record<string, any>,
-  tasks: Record<string, any>[],
-): { start: Dayjs; end: Dayjs } | null {
-  const task = tasks.find((t) => t.workCardId === card.id);
-  const dateStr = task?.plannedDate || card.plannedDate;
-  if (!dateStr) return null;
-  const half = (task?.plannedHalfDay || card.plannedHalfDay || 'AM') as string;
-  const base = dayjs(dateStr);
-  if (!base.isValid()) return null;
-  if (half === 'PM') {
-    return { start: base.hour(13).minute(0), end: base.hour(17).minute(0) };
-  }
-  return { start: base.hour(8).minute(0), end: base.hour(12).minute(0) };
+const ORDER_STATUS_LABEL: Record<string, string> = {
+  CREATED: '已创建',
+  RELEASED: '已投产',
+  IN_PROGRESS: '生产中',
+  COMPLETED: '已完成',
+  CANCELLED: '已取消',
+};
+
+const FINISHED_CARD_STATUS = new Set(['REPAIR_DONE', 'CANCELLED']);
+const FINISHED_ORDER_STATUS = new Set(['COMPLETED', 'CANCELLED']);
+
+interface GanttRow {
+  card: GanttCardRow;
+  startHalf: HalfDay;
+  slotKeys: string[];
+  predCount: number;
 }
 
-function colWidth(zoom: Zoom) {
-  if (zoom === 'day') return 56;
-  if (zoom === 'week') return 120;
-  return 160;
-}
-
-function buildColumns(rangeStart: Dayjs, rangeEnd: Dayjs, zoom: Zoom): Dayjs[] {
-  const cols: Dayjs[] = [];
-  let cur = rangeStart.startOf(zoom === 'day' ? 'day' : zoom === 'week' ? 'week' : 'month');
-  const end = rangeEnd.endOf(zoom === 'day' ? 'day' : zoom === 'week' ? 'week' : 'month');
-  while (cur.isBefore(end) || cur.isSame(end, zoom === 'month' ? 'month' : 'day')) {
-    cols.push(cur);
-    cur = cur.add(1, zoom === 'day' ? 'day' : zoom === 'week' ? 'week' : 'month');
-    if (cols.length > 90) break;
-  }
-  return cols;
-}
-
-function formatCol(d: Dayjs, zoom: Zoom) {
-  if (zoom === 'day') return d.format('MM-DD');
-  if (zoom === 'week') return `${d.format('MM-DD')}周`;
-  return d.format('YYYY-MM');
-}
+const slotKey = (day: Dayjs, half: HalfDay) => `${day.format('YYYY-MM-DD')}|${half}`;
 
 export default function GanttPage() {
-  const { searchParams, patchSearchParams } = usePatchSearchParams();
-  const zoom = (searchParams.get('zoom') as Zoom) || 'day';
-  const orderIdsFromUrl = (searchParams.get('orders') || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const navigate = useNavigate();
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+  const pastDays = settings.ganttPastDays;
 
-  const [orderOptions, setOrderOptions] = useState<OrderOption[]>([]);
-  const [selectedIds, setSelectedIds] = useState<string[]>(orderIdsFromUrl);
+  const [overview, setOverview] = useState<GanttOverview | null>(null);
   const [loading, setLoading] = useState(false);
-  const [bars, setBars] = useState<GanttBar[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [density, setDensity] = useState<Density>('large');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [onlyUnfinished, setOnlyUnfinished] = useState(false);
   const [showDag, setShowDag] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
+  // 通用设置改为服务端配置：进入页面加载一次，切回本标签页时再刷新
   useEffect(() => {
-    crudList('production', 'WorkshopOrder').then((res) => {
-      const { items } = parseApiListResponse<{
-        id?: string;
-        workshopOrderNo: string;
-        name?: string;
-      }>(res);
-      setOrderOptions(
-        items
-          .filter((i) => i.id)
-          .map((i) => ({
-            value: i.id!,
-            workshopOrderNo: i.workshopOrderNo,
-            label: `${i.workshopOrderNo}${i.name ? `（${i.name}）` : ''}`,
-          })),
-      );
-    });
+    let active = true;
+    const loadSettings = async () => {
+      const res = await getAppSettings();
+      if (!active || !isApiSuccess(res)) return;
+      const data = getApiData<AppSettings>(res);
+      if (data) setSettings(data);
+    };
+    void loadSettings();
+    const onFocus = () => void loadSettings();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocus);
+    };
   }, []);
 
-  const loadGantt = useCallback(async (ids: string[], withDag: boolean) => {
-    if (!ids.length) {
-      setBars([]);
-      return;
-    }
+  const load = useCallback(async () => {
     setLoading(true);
     try {
-      const results = await Promise.all(
-        ids.map(async (id) => {
-          const res = await getGanttByOrder(id);
-          if (!isApiSuccess(res)) {
-            throw new Error(getApiErrorMessage(res, `令号 ${id} 甘特加载失败`));
-          }
-          return { id, data: getApiData<{ workCards: any[]; tasks: any[] }>(res) };
-        }),
-      );
-
-      let edgeCountByCard: Record<string, number> = {};
-      if (withDag) {
-        const edgeRes = await crudList('production', 'WorkCardEdge', { pageSize: 500 });
-        const edges = parseApiListResponse<{
-          toWorkCardId?: string;
-          isMandatory?: boolean;
-        }>(edgeRes).items;
-        edgeCountByCard = {};
-        for (const e of edges) {
-          if (!e.toWorkCardId) continue;
-          if (e.isMandatory === false) continue;
-          edgeCountByCard[e.toWorkCardId] = (edgeCountByCard[e.toWorkCardId] ?? 0) + 1;
-        }
+      const res = await getGanttOverview(pastDays);
+      if (!isApiSuccess(res)) {
+        setError(getApiErrorMessage(res, '甘特图加载失败'));
+        setOverview(null);
+        return;
       }
-
-      const next: GanttBar[] = [];
-      for (const r of results) {
-        const opt = orderOptions.find((o) => o.value === r.id);
-        const orderLabel = opt?.workshopOrderNo || opt?.label || r.id.slice(0, 8);
-        const cards = r.data?.workCards ?? [];
-        const tasks = r.data?.tasks ?? [];
-        for (const card of cards) {
-          if (!card.id) continue;
-          const dates = resolveBarDates(card, tasks);
-          if (!dates) continue;
-          next.push({
-            id: card.id,
-            workCardNo: card.workCardNo,
-            orderId: r.id,
-            orderLabel,
-            status: card.status,
-            start: dates.start,
-            end: dates.end,
-            predCount: edgeCountByCard[card.id] ?? 0,
-          });
-        }
-      }
-      next.sort((a, b) => a.start.valueOf() - b.start.valueOf());
-      setBars(next);
+      setOverview(getApiData<GanttOverview>(res) ?? null);
+      setError(null);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '加载甘特失败');
-      setBars([]);
+      setError((e as Error).message || '甘特图加载失败');
     } finally {
       setLoading(false);
     }
-  }, [orderOptions]);
+  }, [pastDays]);
 
   useEffect(() => {
-    void loadGantt(selectedIds, showDag);
-  }, [selectedIds, showDag, loadGantt]);
+    void load();
+  }, [load]);
 
-  const onSelectOrders = (ids: string[]) => {
-    setSelectedIds(ids);
-    patchSearchParams({
-      orders: ids.length ? ids.join(',') : null,
+  const todayKey = overview?.today ?? dayjs().format('YYYY-MM-DD');
+  const today = dayjs(todayKey).startOf('day');
+  const halfWidth = HALF_WIDTH[density];
+  const dayWidth = halfWidth * 2;
+
+  const holidaySet = useMemo(() => new Set(settings.holidayDates), [settings.holidayDates]);
+  const includeSaturday = overview?.workCalendar.includeSaturday ?? false;
+  const includeSunday = overview?.workCalendar.includeSunday ?? false;
+
+  const isRestDay = useCallback(
+    (day: Dayjs): boolean => {
+      const dow = day.day();
+      if (dow === 6 && !includeSaturday) return true;
+      if (dow === 0 && !includeSunday) return true;
+      return holidaySet.has(day.format('YYYY-MM-DD'));
+    },
+    [includeSaturday, includeSunday, holidaySet],
+  );
+
+  const orderById = useMemo(
+    () => new Map((overview?.orders ?? []).map((order) => [order.id, order])),
+    [overview],
+  );
+
+  const predCountByCard = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const edge of overview?.edges ?? []) {
+      if (!edge.isMandatory) continue;
+      if (edge.edgeType && edge.edgeType !== 'NORMAL') continue;
+      map.set(edge.toWorkCardId, (map.get(edge.toWorkCardId) ?? 0) + 1);
+    }
+    return map;
+  }, [overview]);
+
+  // 时间窗：今天 − 回看天数 → max(今天+14, 最晚计划)
+  const days = useMemo(() => {
+    const start = today.subtract(pastDays, 'day').startOf('day');
+    let end = today.add(14, 'day').endOf('day');
+    for (const card of overview?.cards ?? []) {
+      const date = dayjs(card.plannedDate);
+      if (date.isValid() && date.isAfter(end)) end = date;
+    }
+    if (end.diff(start, 'day') > 180) end = start.add(180, 'day');
+    const list: Dayjs[] = [];
+    let cur = start;
+    while (cur.isBefore(end) || cur.isSame(end, 'day')) {
+      list.push(cur);
+      cur = cur.add(1, 'day');
+      if (list.length > 200) break;
+    }
+    return list;
+  }, [todayKey, pastDays, overview]);
+
+  const rows: GanttRow[] = useMemo(() => {
+    const list: GanttRow[] = [];
+    for (const card of overview?.cards ?? []) {
+      if (selectedIds.length && !selectedIds.includes(card.orderId)) continue;
+      if (onlyUnfinished) {
+        if (FINISHED_ORDER_STATUS.has(card.orderStatus)) continue;
+        if (FINISHED_CARD_STATUS.has(card.status)) continue;
+      }
+      const base = dayjs(card.plannedDate);
+      if (!base.isValid()) continue;
+      const slotKeys: string[] = [];
+      let startHalf: HalfDay = String(card.plannedHalfDay).toUpperCase() === 'PM' ? 'PM' : 'AM';
+      const actualSlots = card.slots ?? [];
+      const isPlaceholder = card.placeholder === true || String(card.status) === 'PENDING_EFFECTIVE';
+      if (actualSlots.length > 0) {
+        // 以 PlanSlot 为准（WBS 调整时段/工时切换后与负荷/产能口径一致）
+        for (const s of actualSlots) {
+          if (slotKeys.length >= 200) break;
+          slotKeys.push(`${s.date}|${s.halfDay}`);
+        }
+        startHalf = actualSlots[0].halfDay;
+      } else if (!isPlaceholder) {
+        // 兜底：无 PlanSlot 的卡（如非例行插单）按工时估算半天格，跳过休息日
+        const slotCount = Math.min(
+          MAX_SLOTS_PER_CARD,
+          Math.max(1, Math.ceil(Math.max(0, card.hours) / HALF_HOURS)),
+        );
+        let cursorDay = base.startOf('day');
+        let cursorHalf: HalfDay = startHalf;
+        let guard = 0;
+        while (slotKeys.length < slotCount && guard < 400) {
+          guard += 1;
+          if (slotKeys.length > 0 && isRestDay(cursorDay)) {
+            cursorDay = cursorDay.add(1, 'day');
+            cursorHalf = 'AM';
+            continue;
+          }
+          slotKeys.push(slotKey(cursorDay, cursorHalf));
+          if (cursorHalf === 'AM') {
+            cursorHalf = 'PM';
+          } else {
+            cursorDay = cursorDay.add(1, 'day');
+            cursorHalf = 'AM';
+          }
+        }
+      }
+
+      list.push({
+        card,
+        startHalf,
+        slotKeys,
+        predCount: predCountByCard.get(card.id) ?? 0,
+      });
+    }
+    list.sort((a, b) => {
+      const da = dayjs(a.card.plannedDate);
+      const db = dayjs(b.card.plannedDate);
+      if (!da.isSame(db)) return da.valueOf() - db.valueOf();
+      return a.startHalf === 'AM' ? -1 : 1;
+    });
+    return list;
+  }, [overview, selectedIds, onlyUnfinished, isRestDay, predCountByCard]);
+
+  // 跨页实时：排产/WBS/工卡状态变更后防抖刷新（与引擎监控/工卡详情同一 WS 通道）
+  const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleReload = useCallback(() => {
+    if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+    reloadTimerRef.current = setTimeout(() => {
+      reloadTimerRef.current = null;
+      void load();
+    }, 600);
+  }, [load]);
+  useEffect(
+    () => () => {
+      if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+    },
+    [],
+  );
+  useIpsWebSocket((msg) => {
+    const type = String((msg as { type?: string })?.type ?? '');
+    if (
+      type === WS_EVENTS.PIPELINE_CHANGED ||
+      type === WS_EVENTS.WORKCARD_STATUS_CHANGED ||
+      type === WS_EVENTS.ENGINE_STATUS ||
+      type === WS_EVENTS.ENGINE_LOG
+    ) {
+      scheduleReload();
+    }
+  });
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, { label: string; status: string; rows: GanttRow[] }>();
+    for (const row of rows) {
+      const order = orderById.get(row.card.orderId);
+      if (!map.has(row.card.orderId)) {
+        map.set(row.card.orderId, {
+          label: order?.no ?? row.card.orderNo ?? row.card.orderId.slice(0, 8),
+          status: order?.status ?? row.card.orderStatus,
+          rows: [],
+        });
+      }
+      map.get(row.card.orderId)!.rows.push(row);
+    }
+    return Array.from(map.entries());
+  }, [rows, orderById]);
+
+  // 打开/切换缩放时聚焦今天
+  const todayIndex = days.findIndex((day) => day.isSame(today, 'day'));
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || todayIndex < 0) return;
+    const frame = window.requestAnimationFrame(() => {
+      const todayLeft = todayIndex * dayWidth;
+      el.scrollLeft = Math.max(0, todayLeft - el.clientWidth * 0.3);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [todayIndex, dayWidth, days.length, pastDays, overview?.today]);
+
+  const orderOptions = (overview?.orders ?? [])
+    .filter((order) => order.cardCount > 0)
+    .map((order) => ({
+      value: order.id,
+      label: `${order.no}${order.productModel ? `（${order.productModel}）` : ''}`,
+    }));
+
+  const unscheduledCount = overview?.unscheduled.count ?? 0;
+  const rangeLabel = `${days[0]?.format('YYYY-MM-DD') ?? ''} ~ ${days[days.length - 1]?.format('YYYY-MM-DD') ?? ''}`;
+
+  const renderCells = (row: GanttRow | null, isOrderRow: boolean) => {
+    const slotSet = row ? new Set(row.slotKeys) : null;
+    const color = row ? STATUS_COLOR[row.card.status] ?? '#1677ff' : undefined;
+    return days.map((day) => {
+      const rest = isRestDay(day);
+      const isToday = day.isSame(today, 'day');
+      return (
+        <Fragment key={day.toISOString()}>
+          {(['AM', 'PM'] as HalfDay[]).map((half) => {
+            const occupied = slotSet?.has(slotKey(day, half)) ?? false;
+            const halfLabel = half === 'AM' ? '上午' : '下午';
+            return (
+              <div
+                key={half}
+                className={[
+                  'gantt-cell',
+                  isOrderRow ? 'is-order' : '',
+                  rest ? 'is-rest' : '',
+                  occupied ? 'is-on' : '',
+                  half === 'AM' ? 'is-am' : 'is-pm',
+                  isToday && half === 'AM' ? 'is-today-start' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                style={{
+                  width: halfWidth,
+                  ...(occupied && color ? { background: color } : null),
+                }}
+                title={
+                  occupied && row
+                    ? `${row.card.workCardNo} · ${STATUS_LABEL[row.card.status] ?? row.card.status} · ${day.format('MM-DD')} ${halfLabel}`
+                    : undefined
+                }
+              />
+            );
+          })}
+        </Fragment>
+      );
     });
   };
 
-  const onZoom = (z: Zoom) => {
-    patchSearchParams({ zoom: z === 'day' ? null : z });
-  };
-
-  const { columns, rangeStartMs, rangeEndMs, totalWidth } = useMemo(() => {
-    if (!bars.length) {
-      const start = dayjs().startOf('day');
-      const end = start.add(14, 'day');
-      const cols = buildColumns(start, end, zoom);
-      return {
-        columns: cols,
-        rangeStartMs: start.valueOf(),
-        rangeEndMs: end.valueOf(),
-        totalWidth: cols.length * colWidth(zoom),
-      };
-    }
-    let min = bars[0].start;
-    let max = bars[0].end;
-    for (const b of bars) {
-      if (b.start.isBefore(min)) min = b.start;
-      if (b.end.isAfter(max)) max = b.end;
-    }
-    const padStart = min.subtract(1, zoom === 'month' ? 'month' : 'day');
-    const padEnd = max.add(2, zoom === 'month' ? 'month' : 'day');
-    const cols = buildColumns(padStart, padEnd, zoom);
-    const rangeStart = cols[0];
-    const rangeEnd = cols[cols.length - 1].endOf(
-      zoom === 'day' ? 'day' : zoom === 'week' ? 'week' : 'month',
-    );
-    return {
-      columns: cols,
-      rangeStartMs: rangeStart.valueOf(),
-      rangeEndMs: rangeEnd.valueOf(),
-      totalWidth: cols.length * colWidth(zoom),
-    };
-  }, [bars, zoom]);
-
-  const spanMs = Math.max(rangeEndMs - rangeStartMs, 1);
-  const cw = colWidth(zoom);
-
-  const grouped = useMemo(() => {
-    const map = new Map<string, { label: string; bars: GanttBar[] }>();
-    for (const b of bars) {
-      if (!map.has(b.orderId)) map.set(b.orderId, { label: b.orderLabel, bars: [] });
-      map.get(b.orderId)!.bars.push(b);
-    }
-    return Array.from(map.entries());
-  }, [bars]);
+  const renderCardDetail = (row: GanttRow) => (
+    <div className="gantt-detail">
+      <div className="gantt-detail__row">
+        <span>工卡</span>
+        <b>{row.card.workCardNo}</b>
+      </div>
+      <div className="gantt-detail__row">
+        <span>名称</span>
+        <b>{row.card.name || '—'}</b>
+      </div>
+      <div className="gantt-detail__row">
+        <span>令号</span>
+        <b>{row.card.orderNo || '—'}</b>
+      </div>
+      <div className="gantt-detail__row">
+        <span>状态</span>
+        <b>{STATUS_LABEL[row.card.status] ?? row.card.status}</b>
+      </div>
+      <div className="gantt-detail__row">
+        <span>工位</span>
+        <b>
+          {row.card.workstationNo || '—'}
+          {row.card.workstationName ? `（${row.card.workstationName}）` : ''}
+        </b>
+      </div>
+      <div className="gantt-detail__row">
+        <span>计划</span>
+        <b>
+          {dayjs(row.card.plannedDate).format('YYYY-MM-DD')} {row.startHalf === 'AM' ? '上午' : '下午'} ·{' '}
+          {row.card.hours}h
+        </b>
+      </div>
+      <div className="gantt-detail__row">
+        <span>前置</span>
+        <b>{row.predCount} 条</b>
+      </div>
+    </div>
+  );
 
   return (
     <PageContainer pageHeaderRender={() => <></>}>
@@ -276,6 +415,14 @@ export default function GanttPage() {
         title="令号甘特图"
         extra={
           <Space wrap>
+            <Button
+              danger={unscheduledCount > 0}
+              icon={<ScheduleOutlined />}
+              title="未排产：未完成/未取消、且仍有待生效或未排期工卡的令号；点击去排产引擎"
+              onClick={() => navigate('/engine/monitor')}
+            >
+              未排产令号 {unscheduledCount}
+            </Button>
             <Switch
               checkedChildren="DAG"
               unCheckedChildren="DAG"
@@ -283,121 +430,174 @@ export default function GanttPage() {
               onChange={setShowDag}
             />
             <Segmented
-              value={zoom}
-              onChange={(v) => onZoom(v as Zoom)}
+              value={density}
+              onChange={(value) => setDensity(value as Density)}
               options={[
-                { label: '天', value: 'day' },
-                { label: '周', value: 'week' },
-                { label: '月', value: 'month' },
+                { label: '大', value: 'large' },
+                { label: '中', value: 'medium' },
+                { label: '小', value: 'small' },
               ]}
             />
-            <Button
-              icon={<ReloadOutlined />}
-              loading={loading}
-              onClick={() => void loadGantt(selectedIds, showDag)}
-            >
+            <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
               刷新
             </Button>
           </Space>
         }
       >
         <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-          <Select
-            mode="multiple"
-            allowClear
-            showSearch
-            optionFilterProp="label"
-            placeholder="选择一个或多个车间令号"
-            style={{ width: '100%', maxWidth: 720 }}
-            options={orderOptions}
-            value={selectedIds}
-            onChange={onSelectOrders}
-          />
+          <div className="gantt-filters">
+            <Select
+              mode="multiple"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="令号筛选（不选 = 全部显示）"
+              style={{ minWidth: 280, maxWidth: 520, flex: 1 }}
+              options={orderOptions}
+              value={selectedIds}
+              onChange={(values) => setSelectedIds(values)}
+            />
+            <Checkbox
+              checked={onlyUnfinished}
+              onChange={(event) => setOnlyUnfinished(event.target.checked)}
+            >
+              只看已排产未完成
+            </Checkbox>
+            <Button
+              type="text"
+              icon={<SettingOutlined />}
+              onClick={() => navigate('/master/general-settings')}
+              title="在「基础配置 → 通用设置」里调整回看天数、节假日"
+            >
+              回看 {pastDays} 天
+            </Button>
+            <Text type="secondary" className="gantt-summary">
+              {rangeLabel} · {grouped.length} 个令号 · {rows.length} 张工卡
+            </Text>
+          </div>
+
+          {error ? <Alert type="error" showIcon message={error} /> : null}
 
           <div className="gantt-legend">
-            {Object.entries(STATUS_LABEL).map(([k, label]) => (
-              <span key={k} className="gantt-legend__item">
-                <i style={{ background: STATUS_COLOR[k] }} />
+            {Object.entries(STATUS_LABEL).map(([key, label]) => (
+              <span key={key} className="gantt-legend__item">
+                <i style={{ background: STATUS_COLOR[key] }} />
                 {label}
               </span>
             ))}
+            <span className="gantt-legend__item">
+              <i className="gantt-legend__rest" />
+              休息日
+            </span>
+            <span className="gantt-legend__item">
+              <i className="gantt-legend__today-line" />
+              今天
+            </span>
+            <span className="gantt-legend__hint">每格 = 上午 / 下午（各 {HALF_HOURS}h）</span>
           </div>
 
-          {!selectedIds.length ? (
-            <Empty description="请先选择令号" />
-          ) : bars.length === 0 && !loading ? (
-            <Empty description="所选令号暂无已排产工卡：请先投产/生效工卡，或为工卡设置计划时段" />
+          {loading && !overview ? (
+            <Empty description="甘特图加载中…" />
+          ) : rows.length === 0 ? (
+            <Empty
+              description={
+                onlyUnfinished
+                  ? `窗口（${rangeLabel}）内没有未完成的已排产工卡；可取消勾选查看全部`
+                  : `窗口（${rangeLabel}）内没有已排产工卡，可先去排产引擎处理未排产令号`
+              }
+            >
+              <Button type="primary" icon={<ScheduleOutlined />} onClick={() => navigate('/engine/monitor')}>
+                去排产引擎
+              </Button>
+            </Empty>
           ) : (
-            <div className="gantt-wrap">
-              <div className="gantt-left">
-                <div className="gantt-left__head">工卡</div>
-                {grouped.map(([orderId, group]) => (
-                  <div key={orderId} className="gantt-left__group">
-                    <div className="gantt-left__order">
-                      <Link to={`/plan/orders/${orderId}`}>{group.label}</Link>
+            <div className="gantt-scroll" ref={scrollRef}>
+              <div className="gantt-grid" style={{ width: LEFT_WIDTH + days.length * dayWidth }}>
+                <div className="gantt-head">
+                  <div className="gantt-head__left">工卡</div>
+                  <div className="gantt-head__days">
+                    <div className="gantt-head__day-row">
+                      {days.map((day) => {
+                        const rest = isRestDay(day);
+                        const isToday = day.isSame(today, 'day');
+                        return (
+                          <div
+                            key={day.toISOString()}
+                            className={`gantt-day${rest ? ' is-rest' : ''}${isToday ? ' is-today' : ''}`}
+                            style={{ width: dayWidth }}
+                          >
+                            <b>{day.format('MM-DD')}</b>
+                            <span>{WEEKDAY_LABEL[day.day()]}</span>
+                          </div>
+                        );
+                      })}
                     </div>
-                    {group.bars.map((b) => (
-                      <div key={b.id} className="gantt-left__row" title={b.workCardNo}>
-                        <Link to={`/dispatch/workcards/${b.id}`}>{b.workCardNo}</Link>
-                        {showDag && b.predCount > 0 && (
-                          <Tooltip title={`${b.predCount} 条强制前置`}>
-                            <Tag color="purple" style={{ marginInlineStart: 4 }}>
-                              <LinkOutlined /> {b.predCount}
-                            </Tag>
-                          </Tooltip>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                ))}
-              </div>
-
-              <div className="gantt-right">
-                <div className="gantt-right__scroll">
-                  <div className="gantt-timeline" style={{ width: totalWidth }}>
-                    <div className="gantt-timeline__head">
-                      {columns.map((c) => (
-                        <div
-                          key={c.toISOString()}
-                          className="gantt-timeline__col"
-                          style={{ width: cw }}
-                        >
-                          {formatCol(c, zoom)}
-                        </div>
-                      ))}
-                    </div>
-                    {grouped.map(([orderId, group]) => (
-                      <div key={orderId} className="gantt-timeline__group">
-                        <div className="gantt-timeline__order-spacer" />
-                        {group.bars.map((b) => {
-                          const left = ((b.start.valueOf() - rangeStartMs) / spanMs) * totalWidth;
-                          const width = Math.max(
-                            ((b.end.valueOf() - b.start.valueOf()) / spanMs) * totalWidth,
-                            8,
-                          );
-                          const color = STATUS_COLOR[b.status ?? ''] ?? '#1677ff';
-                          return (
-                            <div key={b.id} className="gantt-timeline__row">
-                              <Tooltip
-                                title={`${b.workCardNo} · ${STATUS_LABEL[b.status ?? ''] ?? b.status} · ${b.start.format('MM-DD HH:mm')} ~ ${b.end.format('HH:mm')}`}
-                              >
-                                <Link
-                                  to={`/dispatch/workcards/${b.id}`}
-                                  className="gantt-bar"
-                                  style={{
-                                    left,
-                                    width,
-                                    background: color,
-                                  }}
-                                />
-                              </Tooltip>
+                    <div className="gantt-head__half-row">
+                      {days.map((day) => {
+                        const rest = isRestDay(day);
+                        const isToday = day.isSame(today, 'day');
+                        return (
+                          <Fragment key={`${day.toISOString()}-halves`}>
+                            <div
+                              className={`gantt-half is-am${rest ? ' is-rest' : ''}${isToday ? ' is-today-start' : ''}`}
+                              style={{ width: halfWidth }}
+                            >
+                              上
                             </div>
-                          );
-                        })}
-                      </div>
-                    ))}
+                            <div
+                              className={`gantt-half is-pm${rest ? ' is-rest' : ''}`}
+                              style={{ width: halfWidth }}
+                            >
+                              下
+                            </div>
+                          </Fragment>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
+
+                {grouped.map(([orderId, group]) => (
+                  <div className="gantt-group" key={orderId}>
+                    <div className="gantt-order-row">
+                      <div className="gantt-order-row__left">
+                        <Link to={`/plan/orders/${orderId}`}>{group.label}</Link>
+                        <Tag style={{ marginInlineEnd: 0 }}>
+                          {ORDER_STATUS_LABEL[group.status] ?? group.status}
+                        </Tag>
+                        <span>{group.rows.length} 张</span>
+                      </div>
+                      <div className="gantt-order-row__cells">{renderCells(null, true)}</div>
+                    </div>
+
+                    {group.rows.map((row) => {
+                      const color = STATUS_COLOR[row.card.status] ?? '#1677ff';
+                      return (
+                        <div className="gantt-row" key={row.card.id}>
+                          <Tooltip title={renderCardDetail(row)}>
+                            <div
+                              className="gantt-row__left"
+                              style={{ boxShadow: `inset 4px 0 0 ${color}` }}
+                            >
+                              <Link
+                                to={`/dispatch/workcards/${row.card.id}`}
+                                className="gantt-row__no"
+                              >
+                                {row.card.workCardNo}
+                              </Link>
+                              {showDag && row.predCount > 0 ? (
+                                <Tag color="purple" style={{ marginInlineEnd: 0 }}>
+                                  <LinkOutlined /> {row.predCount}
+                                </Tag>
+                              ) : null}
+                            </div>
+                          </Tooltip>
+                          <div className="gantt-row__cells">{renderCells(row, false)}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
               </div>
             </div>
           )}

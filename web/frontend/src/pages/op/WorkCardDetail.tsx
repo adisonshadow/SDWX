@@ -4,7 +4,7 @@
  * 工卡信息（Descriptions / 工步 / 进度）在上方；下方「次屏区域」在副屏未开启时
  * 内嵌对应工位类型的作业看板（分拣/故检/修理/收发）。副屏开启时该区域隐藏（由独立副屏承载）。
  */
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useRef, useState, useMemo } from 'react';
 import { Spin, Empty, Tag, App, Descriptions, Progress, Modal } from 'antd';
 import { CheckCircleOutlined, CarOutlined } from '@ant-design/icons';
 import { useOPHeader } from '../../layout/OPHeaderContext';
@@ -72,21 +72,35 @@ export default function WorkCardDetail({
   const [videoRes, setVideoRes] = useState<ProcessResource | null>(null);
   /** 工步分页（超过 1 个时，一页只显示一个） */
   const [stepPage, setStepPage] = useState(0);
+  /** 每张工卡首次加载时自动定位到「含检验项的检验点工步」；之后刷新（接受/提交）不再重置 */
+  const positionedCardRef = useRef<string | null>(null);
 
   const load = () => {
     setLoading(true);
     fetchWorkCardDetail(cardId)
       .then((data) => {
         setCard(data.work_card);
-        setWorkSteps(data.work_steps ?? []);
+        const steps = data.work_steps ?? [];
+        setWorkSteps(steps);
         setWbsNode(data.wbs_node ?? null);
         setRepairScheme(data.repair_scheme ?? null);
+        if (positionedCardRef.current !== cardId) {
+          const sorted = [...steps].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+          const items = data.inspection_items ?? [];
+          let idx = sorted.findIndex(
+            (s) => s.is_inspection_point && items.some((it) => it.process_step_id === s.process_step_id),
+          );
+          if (idx < 0) idx = sorted.findIndex((s) => s.is_inspection_point);
+          setStepPage(idx > 0 ? idx : 0);
+          positionedCardRef.current = cardId;
+        }
       })
       .catch((e) => message.error(`加载失败: ${e.message}`))
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
+    positionedCardRef.current = null;
     setStepPage(0);
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -139,8 +153,8 @@ export default function WorkCardDetail({
   );
 
   const rightButtons = useMemo(() => {
-    // 副屏在线时，AGV / 提交结果改由副屏 header 承载
-    if (ctx.secondaryOnline) {
+    // 副屏在线时，AGV / 提交结果改由副屏 header 承载；专机工位无副屏看板，始终保留主屏操作
+    if (ctx.secondaryOnline && workstationType !== 'special') {
       if (card?.status === 'pending') {
         return [{ key: 'accept', label: '接受任务', icon: <CheckCircleOutlined />, onClick: () => void handleAccept() }];
       }
@@ -297,9 +311,11 @@ export default function WorkCardDetail({
               ) : null}
             </div>
 
-            {!ctx.secondaryOnline && (
+            {(!ctx.secondaryOnline || workstationType === 'special') && (
               <div className="op-secondary-area">
-                <h3 style={{ marginBottom: 12, color: 'var(--op-text-primary)' }}>次屏区域</h3>
+                <h3 style={{ marginBottom: 12, color: 'var(--op-text-primary)' }}>
+                  {workstationType === 'special' ? '专机工位作业' : '次屏区域'}
+                </h3>
                 {renderOpBoard(workstationType, cardId, true)}
               </div>
             )}

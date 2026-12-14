@@ -212,6 +212,9 @@ export default function ProcessOperationListPage() {
         }}
       >
         <Form form={form} layout="vertical">
+          <Form.Item name="name" label="工序名称">
+            <Input placeholder="如 外观目视与缺陷标记" maxLength={128} />
+          </Form.Item>
           <Form.Item name="operationNo" label="工序编码" rules={[{ required: true }]}>
             <Input />
           </Form.Item>

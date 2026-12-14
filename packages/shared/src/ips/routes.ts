@@ -29,6 +29,9 @@ export const EADAF_ROUTES = {
   // master
   product: `${EADAF_SCOPES.master}/Product`,
   material: `${EADAF_SCOPES.master}/Material`,
+  materialTag: `${EADAF_SCOPES.master}/MaterialTag`,
+  materialSeries: `${EADAF_SCOPES.master}/MaterialSeries`,
+  materialSubstitution: `${EADAF_SCOPES.master}/MaterialSubstitution`,
   workstation: `${EADAF_SCOPES.master}/Workstation`,
   repairResource: `${EADAF_SCOPES.master}/RepairResource`,
   measurementEquipment: `${EADAF_SCOPES.master}/MeasurementEquipment`,

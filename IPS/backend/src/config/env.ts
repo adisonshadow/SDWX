@@ -73,6 +73,10 @@ export const config = {
     frontendPublicUrl: optional('FRONTEND_PUBLIC_URL', '').replace(/\/$/, ''),
     wsPath: optional('BFF_WS_PATH', '/ws/ips'),
   },
+  integration: {
+    /** MES/PCS 同步工厂令号的共享令牌（请求头 x-sync-token）；为空则同步接口只认用户 JWT */
+    syncToken: optional('IPS_SYNC_TOKEN', ''),
+  },
 } as const;
 
 /** 常见误配：SSO_JWT_SALT 与 app_secret 不同会导致本地验签永远失败。启动时提示一次。 */

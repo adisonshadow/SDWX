@@ -25,6 +25,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EADAF_ROUTES } from '@fmms/shared/ips';
 import { eadafClient } from '../eadaf/EADAFClient.js';
+import { expandScheme } from '../lib/bomTree.js';
+import { MATERIAL_TAG_DEFS, deriveLegacyNodeType } from '../lib/materialTags.js';
+import { resolveWbsBucket } from '../lib/wbsHierarchy.js';
+import { recomputeWbsStatuses } from '../eadaf/repositories.js';
 import { ENTITY_FIELDS } from './demo-fields.js';
 
 const R = EADAF_ROUTES;
@@ -167,15 +171,30 @@ const STATIONS: StationDef[] = [
   { key: 'OP02-2', stationNo: 'OP02-2', name: '故检2工位（大/小件）', areaType: 'FAULT_REPAIR', lineZone: 'INSPECTION', measurementHost: '127.0.0.1', measurementPort: 3133, stationType: 'inspection_large', dailyLoadHours: 8, factor: 2, enabled: true, location: 'B区-02', ip: '192.168.10.22' },
   { key: 'OP03', stationNo: 'OP03', name: '修理工位', areaType: 'FAULT_REPAIR', lineZone: 'REPAIR', measurementHost: '127.0.0.1', measurementPort: 3133, stationType: 'repair', dailyLoadHours: 8, factor: 2, enabled: true, location: 'C区-01', ip: '192.168.10.31' },
   { key: 'OP04', stationNo: 'OP04', name: '收发工位', areaType: 'FAULT_REPAIR', lineZone: 'RECEIVE_SEND', measurementHost: '127.0.0.1', measurementPort: 3133, stationType: 'receive_send', dailyLoadHours: 8, factor: 2, enabled: true, location: 'D区-01', ip: '192.168.10.41' },
-  { key: 'DIS', stationNo: 'WS-DIS-01', name: '分解工位 01', areaType: 'DISASSEMBLY', lineZone: 'DISASSEMBLY', measurementHost: '127.0.0.1', measurementPort: 3133, dailyLoadHours: 8, factor: 1.5, enabled: true, location: 'A区-02', ip: '192.168.10.12' },
-  { key: 'WASH', stationNo: 'WS-WASH-01', name: '粗洗站 01', areaType: 'ROUGH_WASH', lineZone: 'WASH', measurementHost: '127.0.0.1', measurementPort: 3133, dailyLoadHours: 8, factor: 1, enabled: true, location: 'A区-03', ip: '192.168.10.13' },
-  { key: 'ASM', stationNo: 'WS-ASM-01', name: '装配工位 01', areaType: 'ASSEMBLY', lineZone: 'ASSEMBLY', measurementHost: '127.0.0.1', measurementPort: 3133, dailyLoadHours: 8, factor: 1, enabled: true, location: 'C区-02', ip: '192.168.10.32' },
-  { key: 'TEST', stationNo: 'WS-TEST-01', name: '试验台 01', areaType: 'TEST', lineZone: 'TEST', measurementHost: '127.0.0.1', measurementPort: 3133, dailyLoadHours: 8, factor: 1, enabled: true, location: 'E区-01', ip: '192.168.10.51' },
-  { key: 'STORE', stationNo: 'WS-STORE-01', name: '线边库agv交接区', areaType: 'STORAGE', lineZone: 'STORAGE', measurementHost: '127.0.0.1', measurementPort: 3133, dailyLoadHours: 8, factor: 1, enabled: true, location: 'D区-02', ip: '192.168.10.42' },
-  { key: 'EXC', stationNo: 'WS-EXC-01', name: '异常处理区', areaType: 'EXCEPTION', lineZone: 'EXCEPTION', measurementHost: '127.0.0.1', measurementPort: 3133, dailyLoadHours: 4, factor: 1, enabled: false, location: 'F区-01', ip: '192.168.10.61' },
+  { key: 'DIS', stationNo: 'WS-DIS-01', name: '分解工位 01', areaType: 'DISASSEMBLY', lineZone: 'DISASSEMBLY', measurementHost: '127.0.0.1', measurementPort: 3133, stationType: 'special', dailyLoadHours: 8, factor: 1.5, enabled: true, location: 'A区-02', ip: '192.168.10.12' },
+  { key: 'WASH', stationNo: 'WS-WASH-01', name: '粗洗站 01', areaType: 'ROUGH_WASH', lineZone: 'WASH', measurementHost: '127.0.0.1', measurementPort: 3133, stationType: 'special', dailyLoadHours: 8, factor: 1, enabled: true, location: 'A区-03', ip: '192.168.10.13' },
+  { key: 'ASM', stationNo: 'WS-ASM-01', name: '装配工位 01', areaType: 'ASSEMBLY', lineZone: 'ASSEMBLY', measurementHost: '127.0.0.1', measurementPort: 3133, stationType: 'special', dailyLoadHours: 8, factor: 1, enabled: true, location: 'C区-02', ip: '192.168.10.32' },
+  { key: 'TEST', stationNo: 'WS-TEST-01', name: '试验台 01', areaType: 'TEST', lineZone: 'TEST', measurementHost: '127.0.0.1', measurementPort: 3133, stationType: 'special', dailyLoadHours: 8, factor: 1, enabled: true, location: 'E区-01', ip: '192.168.10.51' },
+  { key: 'STORE', stationNo: 'WS-STORE-01', name: '线边库agv交接区', areaType: 'STORAGE', lineZone: 'STORAGE', measurementHost: '127.0.0.1', measurementPort: 3133, stationType: 'special', dailyLoadHours: 8, factor: 1, enabled: true, location: 'D区-02', ip: '192.168.10.42' },
+  { key: 'EXC', stationNo: 'WS-EXC-01', name: '异常处理区', areaType: 'EXCEPTION', lineZone: 'EXCEPTION', measurementHost: '127.0.0.1', measurementPort: 3133, stationType: 'special', dailyLoadHours: 4, factor: 1, enabled: false, location: 'F区-01', ip: '192.168.10.61' },
 ];
 
-type MaterialDef = { key: string; materialNo: string; name: string; nodeType: string; independentRepair: boolean };
+type MaterialDef = {
+  key: string;
+  materialNo: string;
+  name: string;
+  /** 兼容列（由标签派生，保留以便旧页面/脚本可读） */
+  nodeType: string;
+  independentRepair: boolean;
+  /** 标签编码（ROLE_* 必选；SIZE/SOURCE/OTHER 可叠加） */
+  tags: string[];
+  unit?: string;
+  spec?: string;
+  modelNo?: string;
+  industryCode?: string;
+  manufacturer?: string;
+  seriesKey?: string;
+};
 
 /** C9：货位放 IPS 物料主数据；按物料类型给演示默认货位 */
 const BIN_BY_NODE: Record<string, string> = {
@@ -187,25 +206,45 @@ const BIN_BY_NODE: Record<string, string> = {
   COLLABORATION: 'D-06',
 };
 const MATERIALS: MaterialDef[] = [
-  { key: 'MLG', materialNo: 'MAT-LG-A320-MLG', name: 'A320 主起落架总成', nodeType: 'LANDING_GEAR', independentRepair: true },
-  { key: 'STRUT', materialNo: 'MAT-LG-STRUT', name: '主支柱筒体总成', nodeType: 'MAJOR_ASSEMBLY', independentRepair: true },
-  { key: 'PISTON', materialNo: 'MAT-LG-PISTON', name: '活塞杆组件', nodeType: 'MAJOR_ASSEMBLY', independentRepair: true },
-  { key: 'OUTCYL', materialNo: 'MAT-LG-OUTCYL', name: '外筒（主支柱）', nodeType: 'PRIMARY_PART', independentRepair: false },
-  { key: 'INNCYL', materialNo: 'MAT-LG-INNCYL', name: '内筒（活塞筒）', nodeType: 'PRIMARY_PART', independentRepair: false },
-  { key: 'TORQUE', materialNo: 'MAT-LG-TORQUE', name: '扭力臂', nodeType: 'PART_LARGE', independentRepair: false },
-  { key: 'AXLE', materialNo: 'MAT-LG-AXLE', name: '轮轴', nodeType: 'PART_LARGE', independentRepair: false },
-  { key: 'PIN', materialNo: 'MAT-LG-PIN', name: '连接销轴', nodeType: 'PART_SMALL', independentRepair: false },
-  { key: 'SEAL', materialNo: 'MAT-LG-SEAL', name: '缓冲密封圈组', nodeType: 'PART_SMALL', independentRepair: false },
-  { key: 'BRG', materialNo: 'MAT-LG-BRG', name: '轮毂轴承', nodeType: 'PART_SMALL', independentRepair: false },
-  { key: 'BOLT', materialNo: 'MAT-LG-BOLT', name: '高强连接螺栓 M10×40', nodeType: 'PART_SMALL', independentRepair: false },
-  { key: 'PLATE', materialNo: 'MAT-LG-PLATE', name: '电镀协作件（外筒镀铬）', nodeType: 'COLLABORATION', independentRepair: false },
-  { key: 'WELD', materialNo: 'MAT-LG-WELD', name: '激光熔覆协作件（扭力臂）', nodeType: 'COLLABORATION', independentRepair: false },
-  { key: 'NLG', materialNo: 'MAT-LG-A320-NLG', name: 'A320 前起落架总成', nodeType: 'LANDING_GEAR', independentRepair: true },
-  { key: 'NLG-STRUT', materialNo: 'MAT-NLG-STRUT', name: '前起支柱筒体', nodeType: 'MAJOR_ASSEMBLY', independentRepair: true },
-  { key: 'NLG-SEAL', materialNo: 'MAT-NLG-SEAL', name: '前起密封圈组', nodeType: 'PART_SMALL', independentRepair: false },
-  { key: 'B737', materialNo: 'MAT-LG-B737-MLG', name: 'B737NG 主起落架总成', nodeType: 'LANDING_GEAR', independentRepair: true },
-  { key: 'B737-STRUT', materialNo: 'MAT-B737-STRUT', name: 'B737NG 主支柱筒体', nodeType: 'MAJOR_ASSEMBLY', independentRepair: true },
-  { key: 'B737-BRAKE', materialNo: 'MAT-B737-BRAKE', name: '碳刹车盘', nodeType: 'PART_LARGE', independentRepair: false },
+  { key: 'MLG', materialNo: 'MAT-LG-A320-MLG', name: 'A320 主起落架总成', nodeType: 'LANDING_GEAR', independentRepair: true, tags: ['ROLE_ROOT'], unit: '件', spec: 'A320 主起', industryCode: 'HB-LG-A320-MLG', manufacturer: '空客起落架公司' },
+  { key: 'STRUT', materialNo: 'MAT-LG-STRUT', name: '主支柱筒体总成', nodeType: 'MAJOR_ASSEMBLY', independentRepair: true, tags: ['ROLE_ASSEMBLY'], unit: '件', spec: 'Φ180×1200', manufacturer: 'XX 航空机械厂' },
+  { key: 'PISTON', materialNo: 'MAT-LG-PISTON', name: '活塞杆组件', nodeType: 'MAJOR_ASSEMBLY', independentRepair: true, tags: ['ROLE_ASSEMBLY'], unit: '件', manufacturer: 'XX 航空机械厂' },
+  { key: 'OUTCYL', materialNo: 'MAT-LG-OUTCYL', name: '外筒（主支柱）', nodeType: 'PRIMARY_PART', independentRepair: false, tags: ['ROLE_PART', 'TIER_L1'], unit: '件', spec: 'Φ120×320', industryCode: 'HB-6601-01' },
+  { key: 'INNCYL', materialNo: 'MAT-LG-INNCYL', name: '内筒（活塞筒）', nodeType: 'PRIMARY_PART', independentRepair: false, tags: ['ROLE_PART', 'TIER_L1'], unit: '件', industryCode: 'HB-6601-02' },
+  { key: 'TORQUE', materialNo: 'MAT-LG-TORQUE', name: '扭力臂', nodeType: 'PART_LARGE', independentRepair: false, tags: ['ROLE_PART', 'SIZE_LARGE', 'CRIT_KEY'], unit: '件', manufacturer: 'XX 航空机械厂' },
+  { key: 'AXLE', materialNo: 'MAT-LG-AXLE', name: '轮轴', nodeType: 'PART_LARGE', independentRepair: false, tags: ['ROLE_PART', 'SIZE_LARGE', 'CRIT_KEY'], unit: '件' },
+  { key: 'PIN', materialNo: 'MAT-LG-PIN', name: '连接销轴', nodeType: 'PART_SMALL', independentRepair: false, tags: ['ROLE_PART', 'SIZE_SMALL', 'SRC_PURCHASE'], unit: '件', modelNo: 'TK-2021-A1', industryCode: 'HB-2210-08' },
+  { key: 'SEAL', materialNo: 'MAT-LG-SEAL', name: '缓冲密封圈组', nodeType: 'PART_SMALL', independentRepair: false, tags: ['ROLE_PART', 'SIZE_SMALL', 'CONSUMABLE'], unit: '套', manufacturer: 'YY 密封件公司' },
+  { key: 'BRG', materialNo: 'MAT-LG-BRG', name: '轮毂轴承', nodeType: 'PART_SMALL', independentRepair: false, tags: ['ROLE_PART', 'SIZE_SMALL', 'SRC_PURCHASE', 'STD_PART'], unit: '件' },
+  { key: 'BOLT', materialNo: 'MAT-LG-BOLT', name: '高强连接螺栓 M10×40', nodeType: 'PART_SMALL', independentRepair: false, tags: ['ROLE_PART', 'SIZE_SMALL', 'SRC_PURCHASE', 'STD_PART'], unit: '件', modelNo: 'GB/T 5783-M10×40' },
+  { key: 'PLATE', materialNo: 'MAT-LG-PLATE', name: '电镀协作件（外筒镀铬）', nodeType: 'COLLABORATION', independentRepair: false, tags: ['ROLE_PART', 'SRC_COLLAB'], unit: '件', manufacturer: 'ZZ 表面处理厂' },
+  { key: 'WELD', materialNo: 'MAT-LG-WELD', name: '激光熔覆协作件（扭力臂）', nodeType: 'COLLABORATION', independentRepair: false, tags: ['ROLE_PART', 'SRC_COLLAB'], unit: '件', manufacturer: 'ZZ 表面处理厂' },
+  { key: 'NLG', materialNo: 'MAT-LG-A320-NLG', name: 'A320 前起落架总成', nodeType: 'LANDING_GEAR', independentRepair: true, tags: ['ROLE_ROOT'], unit: '件', spec: 'A320 前起' },
+  { key: 'NLG-STRUT', materialNo: 'MAT-NLG-STRUT', name: '前起支柱筒体', nodeType: 'MAJOR_ASSEMBLY', independentRepair: true, tags: ['ROLE_ASSEMBLY'], unit: '件' },
+  { key: 'NLG-SEAL', materialNo: 'MAT-NLG-SEAL', name: '前起密封圈组', nodeType: 'PART_SMALL', independentRepair: false, tags: ['ROLE_PART', 'SIZE_SMALL', 'CONSUMABLE'], unit: '套' },
+  { key: 'B737', materialNo: 'MAT-LG-B737-MLG', name: 'B737NG 主起落架总成', nodeType: 'LANDING_GEAR', independentRepair: true, tags: ['ROLE_ROOT'], unit: '件', spec: 'B737NG 主起' },
+  { key: 'B737-STRUT', materialNo: 'MAT-B737-STRUT', name: 'B737NG 主支柱筒体', nodeType: 'MAJOR_ASSEMBLY', independentRepair: true, tags: ['ROLE_ASSEMBLY'], unit: '件' },
+  { key: 'B737-BRAKE', materialNo: 'MAT-B737-BRAKE', name: '碳刹车盘', nodeType: 'PART_LARGE', independentRepair: false, tags: ['ROLE_PART', 'SIZE_LARGE', 'CRIT_SAFETY'], unit: '件' },
+  // 版本族演示：同一件的两个年份型号（等效互换）
+  { key: 'SEAL-2021', materialNo: 'MAT-TK-SEAL-2021', name: '作动筒密封组件（2021 型）', nodeType: 'PART_SMALL', independentRepair: false, tags: ['ROLE_PART', 'SIZE_SMALL', 'CONSUMABLE'], unit: '套', modelNo: 'TK-2021-A1', seriesKey: 'SEAL-SERIES', industryCode: 'HB-SEAL-TK' },
+  { key: 'SEAL-2024', materialNo: 'MAT-TK-SEAL-2024', name: '作动筒密封组件（2024 型）', nodeType: 'PART_SMALL', independentRepair: false, tags: ['ROLE_PART', 'SIZE_SMALL', 'CONSUMABLE'], unit: '套', modelNo: 'TK-2024-A1', seriesKey: 'SEAL-SERIES', industryCode: 'HB-SEAL-TK' },
+];
+
+/** 物料族（版本关系的容器） */
+const MATERIAL_SERIES: Array<{ key: string; seriesCode: string; seriesName: string; baseNo: string; category: string }> = [
+  { key: 'SEAL-SERIES', seriesCode: 'SER-TK-SEAL', seriesName: '作动筒密封组件', baseNo: 'TK-SEAL', category: '密封件' },
+];
+
+/** 替代/互换关系（演示版本互换） */
+const MATERIAL_SUBSTITUTIONS: Array<{
+  key: string;
+  from: string;
+  to: string;
+  relationType: string;
+  scopeModel?: string;
+  approvalNo?: string;
+}> = [
+  { key: 'SUB-SEAL', from: 'SEAL-2021', to: 'SEAL-2024', relationType: 'EQUIVALENT', scopeModel: 'A320', approvalNo: 'SB-A320-32-1042' },
 ];
 
 type ProductDef = { key: string; productNo: string; name: string; model: string; batchSerial: string; historyBookNo: string };
@@ -215,10 +254,57 @@ const PRODUCTS: ProductDef[] = [
   { key: 'B737', productNo: 'LG-B737-MLG', name: 'B737NG 主起落架', model: 'B737NG', batchSerial: `B-${TODAY.getFullYear()}-003`, historyBookNo: 'HB-LG-B737-003' },
 ];
 
-type FactoryDef = { key: string; factoryOrderNo: string; name: string; aircraftRef: string };
+type FactoryDef = {
+  key: string;
+  factoryOrderNo: string;
+  name: string;
+  aircraftRef: string;
+  model?: string;
+  historyBookNo?: string;
+  source?: 'MES' | 'PCS' | 'MANUAL';
+  extInfo?: Record<string, unknown>;
+};
 const FACTORY_ORDERS: FactoryDef[] = [
-  { key: 'F1', factoryOrderNo: `FO-${YM}-01`, name: `${TODAY.getFullYear()}年${TODAY.getMonth() + 1}月 A320 起落架大修批次`, aircraftRef: 'A320-B-6055' },
-  { key: 'F2', factoryOrderNo: `FO-${YM}-02`, name: `${TODAY.getFullYear()}年${TODAY.getMonth() + 1}月前起/波音检修批次`, aircraftRef: 'B737-B-7088' },
+  {
+    key: 'F1',
+    factoryOrderNo: `FO-${YM}-01`,
+    name: `${TODAY.getFullYear()}年${TODAY.getMonth() + 1}月 A320 起落架大修批次`,
+    aircraftRef: 'A320-B-6055',
+    model: 'A320',
+    historyBookNo: `HB-${YM}-001`,
+    source: 'MANUAL',
+    extInfo: { vendor: '起落架修理厂', line: 'L2', batch: YM },
+  },
+  {
+    key: 'F2',
+    factoryOrderNo: `FO-${YM}-02`,
+    name: `${TODAY.getFullYear()}年${TODAY.getMonth() + 1}月前起/波音检修批次`,
+    aircraftRef: 'B737-B-7088',
+    model: 'B737NG',
+    historyBookNo: `HB-${YM}-002`,
+    source: 'MANUAL',
+    extInfo: { vendor: '波音检修厂', line: 'L3' },
+  },
+  {
+    key: 'F3',
+    factoryOrderNo: `FO-MES-${YM}-01`,
+    name: 'MES 同步示例 · A320 大修批次',
+    aircraftRef: 'A320-B-6099',
+    model: 'A320',
+    historyBookNo: `HB-MES-${YM}-01`,
+    source: 'MES',
+    extInfo: { mesNo: `MES-${YM}-01`, line: 'L2', vendor: { name: '总厂 MES', code: 'MES' } },
+  },
+  {
+    key: 'F4',
+    factoryOrderNo: `FO-PCS-${YM}-01`,
+    name: 'PCS 同步示例 · B737 检修批次',
+    aircraftRef: 'B737-B-7111',
+    model: 'B737NG',
+    historyBookNo: `HB-PCS-${YM}-01`,
+    source: 'PCS',
+    extInfo: { pcsNo: `PCS-${YM}-01`, priority: 'high' },
+  },
 ];
 
 type OpDef = {
@@ -264,48 +350,108 @@ const OPS: OpDef[] = [
 ];
 
 /* ── BOM 方案 ── */
-type BomNodeDef = { key: string; material: string; nodeType: string; qty: number; parent?: string };
-type BomDef = { key: string; productModel: string; version: number; versionStatus: string; nodes: BomNodeDef[] };
+type BomNodeDef = {
+  key: string;
+  /** 物料 key；REF 节点可省略（由被引用节点带出） */
+  material?: string;
+  nodeType: string;
+  qty: number;
+  parent?: string;
+  kind?: 'PART' | 'ASSEMBLY' | 'REF';
+  /** REF：引用其它方案的非叶节点（scheme 必须先于引用方创建） */
+  ref?: { scheme: string; node: string };
+  unit?: string;
+  remark?: string;
+};
+type BomDef = {
+  key: string;
+  bomNo: string;
+  name: string;
+  productModel: string;
+  version: number;
+  versionStatus: string;
+  /** 适用主体物料 key（= 根节点物料） */
+  rootMaterial: string;
+  nodes: BomNodeDef[];
+};
 
 const BOMS: BomDef[] = [
+  // 部件方案：主支柱筒体总成（被 MLG 主起落架方案引用）
   {
-    key: 'BOM-MLG',
+    key: 'BOM-STRUT',
+    bomNo: 'BOM-A320-STRUT-001',
+    name: 'A320 主支柱筒体总成 BOM',
     productModel: 'A320',
     version: 1,
     versionStatus: 'PUBLISHED',
+    rootMaterial: 'STRUT',
+    nodes: [
+      { key: 'root', material: 'STRUT', nodeType: 'MAJOR_ASSEMBLY', qty: 1 },
+      { key: 'outcyl', material: 'OUTCYL', nodeType: 'PRIMARY_PART', qty: 1, parent: 'root', kind: 'ASSEMBLY' },
+      { key: 'inncyl', material: 'INNCYL', nodeType: 'PRIMARY_PART', qty: 1, parent: 'root' },
+      { key: 'seal', material: 'SEAL', nodeType: 'PART_SMALL', qty: 4, parent: 'root' },
+      { key: 'plate', material: 'PLATE', nodeType: 'COLLABORATION', qty: 1, parent: 'outcyl' },
+    ],
+  },
+  {
+    key: 'BOM-MLG',
+    bomNo: 'BOM-A320-MLG-001',
+    name: 'A320 主起落架大修 BOM',
+    productModel: 'A320',
+    version: 1,
+    versionStatus: 'PUBLISHED',
+    rootMaterial: 'MLG',
     nodes: [
       { key: 'root', material: 'MLG', nodeType: 'LANDING_GEAR', qty: 1 },
-      { key: 'strut', material: 'STRUT', nodeType: 'MAJOR_ASSEMBLY', qty: 1, parent: 'root' },
+      // 引用部件方案（不是复制子树）
+      { key: 'strut', nodeType: 'MAJOR_ASSEMBLY', qty: 1, parent: 'root', kind: 'REF', ref: { scheme: 'BOM-STRUT', node: 'root' }, unit: '件' },
       { key: 'piston', material: 'PISTON', nodeType: 'MAJOR_ASSEMBLY', qty: 1, parent: 'root' },
-      { key: 'outcyl', material: 'OUTCYL', nodeType: 'PRIMARY_PART', qty: 1, parent: 'strut' },
-      { key: 'inncyl', material: 'INNCYL', nodeType: 'PRIMARY_PART', qty: 1, parent: 'strut' },
-      { key: 'seal', material: 'SEAL', nodeType: 'PART_SMALL', qty: 4, parent: 'strut' },
-      { key: 'torque', material: 'TORQUE', nodeType: 'PART_LARGE', qty: 1, parent: 'root' },
-      { key: 'axle', material: 'AXLE', nodeType: 'PART_LARGE', qty: 1, parent: 'root' },
+      { key: 'torque', material: 'TORQUE', nodeType: 'PART_LARGE', qty: 1, parent: 'root', kind: 'ASSEMBLY' },
+      { key: 'axle', material: 'AXLE', nodeType: 'PART_LARGE', qty: 1, parent: 'root', kind: 'ASSEMBLY' },
       { key: 'pin', material: 'PIN', nodeType: 'PART_SMALL', qty: 4, parent: 'torque' },
+      { key: 'weld', material: 'WELD', nodeType: 'COLLABORATION', qty: 1, parent: 'torque' },
       { key: 'brg', material: 'BRG', nodeType: 'PART_SMALL', qty: 2, parent: 'axle' },
       { key: 'bolt', material: 'BOLT', nodeType: 'PART_SMALL', qty: 8, parent: 'root' },
-      { key: 'plate', material: 'PLATE', nodeType: 'COLLABORATION', qty: 1, parent: 'outcyl' },
-      { key: 'weld', material: 'WELD', nodeType: 'COLLABORATION', qty: 1, parent: 'torque' },
+    ],
+  },
+  // 同一部件的第二个引用方：证明「一处维护、两处复用」
+  {
+    key: 'BOM-MLG-REV',
+    bomNo: 'BOM-A320-MLG-REV-001',
+    name: 'A320 主起落架检修 BOM（引用同一部件）',
+    productModel: 'A320',
+    version: 1,
+    versionStatus: 'DRAFT',
+    rootMaterial: 'MLG',
+    nodes: [
+      { key: 'root', material: 'MLG', nodeType: 'LANDING_GEAR', qty: 1 },
+      { key: 'strut', nodeType: 'MAJOR_ASSEMBLY', qty: 1, parent: 'root', kind: 'REF', ref: { scheme: 'BOM-STRUT', node: 'root' }, unit: '件' },
+      { key: 'seal', material: 'SEAL', nodeType: 'PART_SMALL', qty: 4, parent: 'root' },
     ],
   },
   {
     key: 'BOM-NLG',
+    bomNo: 'BOM-A320-NLG-001',
+    name: 'A320 前起落架大修 BOM',
     productModel: 'A320',
     version: 1,
     versionStatus: 'PUBLISHED',
+    rootMaterial: 'NLG',
     nodes: [
       { key: 'root', material: 'NLG', nodeType: 'LANDING_GEAR', qty: 1 },
-      { key: 'strut', material: 'NLG-STRUT', nodeType: 'MAJOR_ASSEMBLY', qty: 1, parent: 'root' },
+      { key: 'strut', material: 'NLG-STRUT', nodeType: 'MAJOR_ASSEMBLY', qty: 1, parent: 'root', kind: 'ASSEMBLY' },
       { key: 'seal', material: 'NLG-SEAL', nodeType: 'PART_SMALL', qty: 2, parent: 'strut' },
       { key: 'pin', material: 'PIN', nodeType: 'PART_SMALL', qty: 2, parent: 'strut' },
     ],
   },
   {
     key: 'BOM-B737',
+    bomNo: 'BOM-B737NG-MLG-001',
+    name: 'B737NG 主起落架 BOM',
     productModel: 'B737NG',
     version: 1,
     versionStatus: 'DRAFT',
+    rootMaterial: 'B737',
     nodes: [
       { key: 'root', material: 'B737', nodeType: 'LANDING_GEAR', qty: 1 },
       { key: 'strut', material: 'B737-STRUT', nodeType: 'MAJOR_ASSEMBLY', qty: 1, parent: 'root' },
@@ -634,6 +780,9 @@ const RESET_TABLES: Array<[string, string]> = [
   [R.processStepEdge, '工步边'],
   [R.processStep, '工步'],
   [R.processOperation, '标准工序'],
+  [R.materialSubstitution, '物料替代关系'],
+  [R.materialSeries, '物料族'],
+  [R.materialTag, '物料标签'],
   [R.material, '物料'],
   [R.product, '产品'],
   [R.workstation, '工位'],
@@ -880,6 +1029,49 @@ async function main(): Promise<void> {
     );
   }
   const materialId = new Map<string, string>();
+  const seriesId = new Map<string, string>();
+  const tagId = new Map<string, string>();
+
+  // 物料标签字典（16 项：14 启用 + 2 预留）
+  for (const tag of MATERIAL_TAG_DEFS) {
+    tagId.set(
+      tag.tagCode,
+      await create(
+        R.materialTag,
+        {
+          tagCode: tag.tagCode,
+          tagName: tag.tagName,
+          name: tag.tagName,
+          tagGroup: tag.tagGroup,
+          exclusive: tag.exclusive,
+          ...(tag.color ? { color: tag.color } : {}),
+          sortOrder: tag.sortOrder,
+          enabled: tag.enabled,
+        },
+        `标签 ${tag.tagCode}`,
+      ),
+    );
+  }
+
+  // 物料族
+  for (const series of MATERIAL_SERIES) {
+    seriesId.set(
+      series.key,
+      await create(
+        R.materialSeries,
+        {
+          seriesCode: series.seriesCode,
+          seriesName: series.seriesName,
+          name: series.seriesName,
+          baseNo: series.baseNo,
+          category: series.category,
+          enabled: true,
+        },
+        `物料族 ${series.seriesCode}`,
+      ),
+    );
+  }
+
   for (const m of MATERIALS) {
     materialId.set(
       m.key,
@@ -891,12 +1083,48 @@ async function main(): Promise<void> {
           nodeType: m.nodeType,
           independentRepair: m.independentRepair,
           binCode: BIN_BY_NODE[m.nodeType] ?? 'D-09',
+          tagCodes: m.tags.join(','),
+          unit: m.unit ?? '件',
+          enabled: true,
+          spec: m.spec,
+          modelNo: m.modelNo,
+          industryCode: m.industryCode,
+          manufacturer: m.manufacturer,
+          seriesId: m.seriesKey ? seriesId.get(m.seriesKey) : undefined,
         },
         `物料 ${m.materialNo}`,
       ),
     );
   }
-  log(`产品 ${PRODUCTS.length} 个，物料 ${MATERIALS.length} 个`);
+
+  // 替代/互换关系（等效互换按编码排序归一，与 BFF 一致）
+  let subSeq = 0;
+  const subMonth = `${TODAY.getFullYear()}${String(TODAY.getMonth() + 1).padStart(2, '0')}`;
+  for (const sub of MATERIAL_SUBSTITUTIONS) {
+    subSeq += 1;
+    const fromKey = sub.from;
+    const toKey = sub.to;
+    const fromNo = MATERIALS.find((m) => m.key === fromKey)?.materialNo ?? fromKey;
+    const toNo = MATERIALS.find((m) => m.key === toKey)?.materialNo ?? toKey;
+    const swap = sub.relationType === 'EQUIVALENT' && toNo < fromNo;
+    await create(
+      R.materialSubstitution,
+      {
+        substitutionNo: `SUB-${subMonth}-${String(subSeq).padStart(3, '0')}`,
+        name: `${fromNo} ⇄ ${toNo}`,
+        fromMaterialId: materialId.get(swap ? toKey : fromKey),
+        toMaterialId: materialId.get(swap ? fromKey : toKey),
+        relationType: sub.relationType,
+        scopeModel: sub.scopeModel,
+        approvalNo: sub.approvalNo,
+        enabled: true,
+      },
+      `替代关系 ${fromNo}→${toNo}`,
+    );
+  }
+  log(
+    `产品 ${PRODUCTS.length} 个，物料 ${MATERIALS.length} 个，标签 ${MATERIAL_TAG_DEFS.length} 个，物料族 ${MATERIAL_SERIES.length} 个，替代关系 ${MATERIAL_SUBSTITUTIONS.length} 条`,
+  );
 
   /* ── 5.3 标准工序 / 工步 / 工步边 / 工序物料 ── */
   section('标准工序库（工序 / 工步 / DAG / 物料）');
@@ -958,8 +1186,9 @@ async function main(): Promise<void> {
           operationId: opPk,
           materialId: materialId.get(materialKey),
           quantity: materialKey === 'SEAL' || materialKey === 'BOLT' ? 4 : 1,
-          isCollaboration: material.nodeType === 'COLLABORATION',
+          // 协作性只看物料标签 SRC_COLLAB（isCollaboration 字段已下线）
           kitCheck: op.kitRequired,
+          unit: material.unit ?? '件',
         },
         `${op.operationNo} 物料 ${material.materialNo}`,
       );
@@ -1015,30 +1244,59 @@ async function main(): Promise<void> {
         productModel: bom.productModel,
         version: bom.version,
         versionStatus: bom.versionStatus,
-        name: `${bom.productModel} ${bom.key.replace('BOM-', '')} BOM V${bom.version}`,
+        bomNo: bom.bomNo,
+        name: bom.name,
+        rootMaterialId: materialId.get(bom.rootMaterial),
       },
       `BOM 方案 ${bom.key}`,
     );
     bomId.set(bom.key, schemeId);
+
+    // 项号：按同级顺序生成（1 / 1.1 / 1.1.1）
+    const siblings = new Map<string | undefined, number>();
     for (const node of bom.nodes) {
-      const material = MATERIALS.find((m) => m.key === node.material);
-      if (!material) continue;
+      const parentKey = node.parent;
+      const index = siblings.get(parentKey) ?? 0;
+      siblings.set(parentKey, index + 1);
+      const parentItemNo = parentKey ? bomNodeId.get(`${bom.key}:itemNo:${parentKey}`) : '';
+      const itemNo = parentItemNo ? `${parentItemNo}.${index + 1}` : String(index + 1);
+
+      const refTarget = node.ref
+        ? {
+            scheme: bomId.get(node.ref.scheme),
+            node: bomNodeId.get(`${node.ref.scheme}:${node.ref.node}`),
+          }
+        : null;
+      const material = node.material ? MATERIALS.find((m) => m.key === node.material) : undefined;
+      const refMaterialKey = node.ref ? BOMS.find((b) => b.key === node.ref!.scheme)?.rootMaterial : undefined;
+      const effectiveMaterial =
+        material ?? (refMaterialKey ? MATERIALS.find((m) => m.key === refMaterialKey) : undefined);
+      const nodeKind = node.kind ?? (node.nodeType === 'MAJOR_ASSEMBLY' || node.nodeType === 'LANDING_GEAR' ? 'ASSEMBLY' : 'PART');
+
       const nodeId = await create(
         R.bomSchemeNode,
         {
           bomSchemeId: schemeId,
-          materialId: materialId.get(node.material),
+          materialId: effectiveMaterial ? materialId.get(effectiveMaterial.key) : undefined,
           nodeType: node.nodeType,
+          nodeKind,
           quantity: node.qty,
-          parentId: node.parent ? bomNodeId.get(`${bom.key}:${node.parent}`) : undefined,
-          name: material.name,
+          unit: node.unit ?? effectiveMaterial?.unit ?? '件',
+          sortOrder: index,
+          bizNo: itemNo,
+          parentId: parentKey ? bomNodeId.get(`${bom.key}:${parentKey}`) : undefined,
+          name: effectiveMaterial?.name,
+          remark: node.remark,
+          refBomSchemeId: refTarget?.scheme,
+          refBomNodeId: refTarget?.node,
         },
         `BOM 节点 ${bom.key}/${node.key}`,
       );
       bomNodeId.set(`${bom.key}:${node.key}`, nodeId);
+      bomNodeId.set(`${bom.key}:itemNo:${node.key}`, itemNo);
     }
   }
-  log(`BOM 方案 ${BOMS.length} 个，节点 ${bomNodeId.size} 个`);
+  log(`BOM 方案 ${BOMS.length} 个，节点 ${BOMS.reduce((n, b) => n + b.nodes.length, 0)} 个`);
 
   /* ── 5.6 BOP 方案 ── */
   section('BOP 维修方案（工序节点 + DAG）');
@@ -1100,7 +1358,19 @@ async function main(): Promise<void> {
   for (const fo of FACTORY_ORDERS) {
     factoryId.set(
       fo.key,
-      await create(R.factoryOrder, { factoryOrderNo: fo.factoryOrderNo, name: fo.name, aircraftRef: fo.aircraftRef }, `厂令 ${fo.factoryOrderNo}`),
+      await create(
+        R.factoryOrder,
+        {
+          factoryOrderNo: fo.factoryOrderNo,
+          name: fo.name,
+          aircraftRef: fo.aircraftRef,
+          model: fo.model,
+          historyBookNo: fo.historyBookNo,
+          source: fo.source ?? 'MANUAL',
+          extInfo: fo.extInfo ? JSON.stringify(fo.extInfo) : undefined,
+        },
+        `厂令 ${fo.factoryOrderNo}`,
+      ),
     );
   }
 
@@ -1141,20 +1411,30 @@ async function main(): Promise<void> {
       `BOM 实例 ${order.workshopOrderNo}`,
     );
     bomInstanceId.set(order.key, bomInstancePk);
-    for (const node of bomScheme?.nodes ?? []) {
+    // 冻结展开树（含部件引用子件），与 /orders/launch 一致
+    const expandedRows = await expandScheme(bomId.get(order.bomKey) ?? '').catch(() => []);
+    const pathToInstanceNode = new Map<string, string>();
+    for (const row of expandedRows) {
+      const parentPath = row.path.includes('/') ? row.path.slice(0, row.path.lastIndexOf('/')) : '';
       const nodePk = await create(
         R.bomInstanceNode,
         {
           bomInstanceId: bomInstancePk,
-          materialId: materialId.get(node.material),
-          nodeType: node.nodeType,
-          quantity: node.qty,
-          parentId: node.parent ? bomInstanceNodeId.get(`${order.key}:${node.parent}`) : undefined,
-          name: MATERIALS.find((m) => m.key === node.material)?.name,
+          materialId: row.materialId ?? undefined,
+          nodeType: deriveLegacyNodeType(row.tags, 'PART_SMALL'),
+          quantity: row.totalQty,
+          unit: row.unit ?? undefined,
+          bizNo: row.itemNo,
+          occurrencePath: row.path,
+          refSchemeId: row.sourceSchemeId,
+          depth: row.depth,
+          name: row.name ?? undefined,
+          parentId: parentPath ? pathToInstanceNode.get(parentPath) : undefined,
         },
-        `BOM 实例节点 ${order.workshopOrderNo}/${node.key}`,
+        `BOM 实例节点 ${order.workshopOrderNo}/${row.itemNo}`,
       );
-      bomInstanceNodeId.set(`${order.key}:${node.key}`, nodePk);
+      pathToInstanceNode.set(row.path, nodePk);
+      bomInstanceNodeId.set(`${order.key}:${row.itemNo}`, nodePk);
     }
 
     const bopScheme = BOPS.find((b) => b.key === order.bopKey);
@@ -1301,7 +1581,8 @@ async function main(): Promise<void> {
           partCode: material.materialNo,
           partName: material.name,
           quantity: part.qty ?? 1,
-          status: part.status ?? (isDone ? 'done' : 'pending'),
+          // EADAF 枚举：PENDING/COMPLETED（历史演示数据里的小写 pending/done 已被平台枚举拒绝）
+          status: part.status ? (part.status === 'done' ? 'COMPLETED' : String(part.status).toUpperCase()) : isDone ? 'COMPLETED' : 'PENDING',
           disposalResult: part.disposal,
           barcode: `BAR-${spec.key}-${material.materialNo.slice(-6)}`,
           remark: part.disposal ? `处置：${part.disposal}` : undefined,
@@ -1480,6 +1761,8 @@ async function main(): Promise<void> {
   /* ── 5.10 WBS 五层树 ── */
   section('WBS 五层结构（阶段 / 作业包 / 工位分组 / 工卡任务）');
   const wbsId = new Map<string, string>(); // `${order}:${code}` → id
+  const wbsMpath = new Map<string, string>(); // node id → 完整物化路径
+  const orderTaskSeq = new Map<string, number>();
   const createWbs = async (
     orderKey: string,
     code: string,
@@ -1490,6 +1773,8 @@ async function main(): Promise<void> {
     extra: Row,
   ): Promise<string> => {
     const parentCode = parentId ? [...wbsId.entries()].find(([, id]) => id === parentId)?.[0]?.split(':')[1] : undefined;
+    const parentMpath = parentId ? wbsMpath.get(parentId) ?? '' : '';
+    const mpath = parentMpath ? `${parentMpath}/${code}` : code;
     const numericTail = Number(
       code
         .split('-')
@@ -1504,7 +1789,7 @@ async function main(): Promise<void> {
         level,
         nodeType,
         parentId,
-        mpath: parentCode ? `${parentCode}/${code}` : code,
+        mpath,
         workshopOrderId: orderId.get(orderKey),
         singleUnitPlanId: singlePlanId.get(orderKey),
         isRoutine: true,
@@ -1515,19 +1800,8 @@ async function main(): Promise<void> {
       `WBS ${code}`,
     );
     wbsId.set(`${orderKey}:${code}`, pk);
+    wbsMpath.set(pk, mpath);
     return pk;
-  };
-
-  const phaseOfStation: Record<string, { phase: string; pkg: string }> = {
-    OP01: { phase: 'L2-01', pkg: 'L3-01' },
-    'OP02-1': { phase: 'L2-02', pkg: 'L3-02' },
-    'OP02-2': { phase: 'L2-02', pkg: 'L3-02' },
-    OP03: { phase: 'L2-02', pkg: 'L3-03' },
-    OP04: { phase: 'L2-03', pkg: 'L3-04' },
-    DIS: { phase: 'L2-01', pkg: 'L3-05' },
-    WASH: { phase: 'L2-01', pkg: 'L3-05' },
-    ASM: { phase: 'L2-03', pkg: 'L3-06' },
-    TEST: { phase: 'L2-03', pkg: 'L3-06' },
   };
 
   for (const order of ORDERS) {
@@ -1574,12 +1848,18 @@ async function main(): Promise<void> {
     const orderCards = CARDS.filter((c) => c.order === order.key);
     for (const card of orderCards) {
       const op = OPS.find((o) => o.operationNo === card.opNo)!;
-      const mapping = phaseOfStation[op.station] ?? { phase: 'L2-02', pkg: 'L3-02' };
-      const groupCode = `${rootCode}-L4-${mapping.pkg}-${op.station}`;
+      const station = STATIONS.find((s) => s.key === op.station)!;
+      // 与投产/回填共用同一套归类规则（按工位编号/类型 → 阶段/作业包/工位分组）
+      const bucket = resolveWbsBucket({
+        stationNo: station.stationNo,
+        stationType: station.stationType,
+        name: station.name,
+      });
+      const mapping = { phase: bucket.phase.code, pkg: bucket.pkg.code };
+      const groupCode = `${rootCode}-L4-${mapping.pkg}-${bucket.stationKey}`;
       let groupPk = groupId.get(groupCode);
       if (!groupPk) {
-        const station = STATIONS.find((s) => s.key === op.station)!;
-        groupPk = await createWbs(order.key, groupCode, `${station.name}作业组`, 3, 'GROUP', pkgId.get(mapping.pkg), {
+        groupPk = await createWbs(order.key, groupCode, bucket.groupName, 3, 'GROUP', pkgId.get(mapping.pkg), {
           workstationId: stationId.get(op.station),
           workstationType: station.stationType,
           processName: `${station.name}承接作业`,
@@ -1591,7 +1871,9 @@ async function main(): Promise<void> {
 
       const cardPk = cardId.get(card.key)!;
       const taskPk = cardTaskId.get(card.key)!;
-      const taskCode = `${rootCode}-L5-${String(Number(wbsId.size) % 1000).padStart(3, '0')}`;
+      const seq = (orderTaskSeq.get(order.key) ?? 0) + 1;
+      orderTaskSeq.set(order.key, seq);
+      const taskCode = `${rootCode}-L5-${String(seq).padStart(3, '0')}`;
       const taskPkId = await createWbs(order.key, taskCode, `${card.opNo} 工卡任务`, 4, 'TASK', groupPk, {
         operationInstanceId: cardOpInstanceId.get(card.key),
         workstationId: stationId.get(op.station),
@@ -1601,11 +1883,16 @@ async function main(): Promise<void> {
         processName: op.name,
         processDescription: `${op.name}：按工艺要求执行并回填执行数据`,
         estimatedMinutes: Math.round((card.stdHours ?? op.stdHours) * 60),
+        isRoutine: card.isRoutine !== false,
+        isMaterialBundle: false,
       });
       // 回填工卡 → WBS 节点
       await update(R.workCard, cardPk, { wbsNodeId: taskPkId }, `工卡 ${card.key} 回填 wbsNodeId`);
       cardWbsNodeId.set(card.key, taskPkId);
     }
+    // 与运行时同口径：TASK 跟随工卡、汇总节点按 TASK 后代 rollup（空分支不参与）
+    const orderIdValue = orderId.get(order.key);
+    if (orderIdValue) await recomputeWbsStatuses(String(orderIdValue));
   }
   log(`WBS 节点 ${wbsId.size} 个（L1 根 / L2 阶段 / L3 作业包 / L4 工位分组 / L5 工卡任务）`);
 
@@ -2174,6 +2461,9 @@ async function main(): Promise<void> {
     [R.workstation, '工位'],
     [R.product, '产品'],
     [R.material, '物料'],
+    [R.materialTag, '物料标签'],
+    [R.materialSeries, '物料族'],
+    [R.materialSubstitution, '替代关系'],
     [R.processOperation, '工序'],
     [R.processStep, '工步'],
     [R.bomScheme, 'BOM 方案'],

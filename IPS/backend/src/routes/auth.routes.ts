@@ -16,7 +16,7 @@ import type { Request } from 'express';
 import { Router } from 'express';
 import { config } from '../config/env.js';
 import { bffOrigin, eadafFrontendOrigin, frontendOrigin } from '../lib/publicOrigin.js';
-import { extractToken, optionalAuth, verifyUserToken } from '../middleware/auth.js';
+import { extractToken, optionalAuth, verifyUserTokenWithEadaf } from '../middleware/auth.js';
 
 export const authRouter = Router();
 
@@ -73,29 +73,16 @@ authRouter.get('/check', async (req, res) => {
   const token = extractToken(req);
   if (!token) return res.status(401).json({ code: 401, message: '未认证', data: null });
 
-  try {
-    const url = new URL('/api/v1/auth/check', config.eadaf.apiBaseUrl);
-    url.searchParams.set('app', config.eadaf.applicationId);
-    const resp = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    if (resp.ok) {
-      const json = (await resp.json().catch(() => ({}))) as { data?: unknown };
-      return res.json({
-        code: 200,
-        message: 'success',
-        data: { valid: true, local: false, user: compactUser(json.data) },
-      });
-    }
-    if (resp.status === 401 || resp.status === 403) {
-      return res.status(401).json({ code: 401, message: '登录已失效，请重新登录', data: null });
-    }
-    console.warn('[auth/check] EADAF 返回', resp.status, '，退回本地验签');
-  } catch (e) {
-    console.warn('[auth/check] EADAF 不可达，退回本地验签：', (e as Error).message);
+  // EADAF 自省（2026-12 起用户 JWT 由平台密钥签名，BFF 本地无法验签）
+  const user = await verifyUserTokenWithEadaf(token);
+  if (!user) {
+    return res.status(401).json({ code: 401, message: '登录已失效，请重新登录', data: null });
   }
-
-  const user = verifyUserToken(token);
-  if (!user) return res.status(401).json({ code: 401, message: 'token 无效', data: null });
-  return res.json({ code: 200, message: 'success', data: { valid: true, local: true, user: compactUser(user) } });
+  return res.json({
+    code: 200,
+    message: 'success',
+    data: { valid: true, local: false, user: compactUser(user) },
+  });
 });
 
 /** 当前用户信息（本地验签；EADAF 会话撤销由 /auth/check 负责发现） */

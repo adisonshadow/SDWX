@@ -11,6 +11,7 @@ import AppLayout from './layouts/AppLayout';
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const HelpPage = lazy(() => import('./pages/Help'));
 const OrderLaunchList = lazy(() => import('./pages/OrderLaunch/List'));
+const FactoryOrdersPage = lazy(() => import('./pages/FactoryOrders'));
 const OrderLaunchWizard = lazy(() => import('./pages/OrderLaunch/Launch'));
 const OrderDetail = lazy(() => import('./pages/OrderLaunch/Detail'));
 const WorkCardsList = lazy(() => import('./pages/WorkCards/List'));
@@ -28,6 +29,7 @@ const LoadVizPage = lazy(() => import('./pages/LoadViz'));
 const AnalyticsReportPage = lazy(() => import('./pages/AnalyticsReport'));
 const AreaTypeConfigPage = lazy(() => import('./pages/AreaTypeConfig'));
 const WorkstationConfigPage = lazy(() => import('./pages/WorkstationConfig'));
+const GeneralSettingsPage = lazy(() => import('./pages/GeneralSettings'));
 const BomSchemeListPage = lazy(() => import('./pages/Craft/Bom/List'));
 const BomSchemeEditPage = lazy(() => import('./pages/Craft/Bom/Edit'));
 const ProcessOperationListPage = lazy(() => import('./pages/Craft/Operations/List'));
@@ -38,11 +40,18 @@ const BopSchemeEditPage = lazy(() => import('./pages/Craft/Bop/Edit'));
 const TroubleshootBopPage = lazy(() => import('./pages/Craft/Bop/Troubleshoot'));
 const CraftVersionsPage = lazy(() => import('./pages/Craft/Versions'));
 const MeasurementEquipmentPage = lazy(() => import('./pages/MeasurementEquipment'));
+const MaterialListPage = lazy(() => import('./pages/Master/Materials/List'));
+const MaterialDetailPage = lazy(() => import('./pages/Master/Materials/Detail'));
+const MaterialTagsPage = lazy(() => import('./pages/Master/MaterialTags'));
+const MaterialSeriesPage = lazy(() => import('./pages/Master/MaterialSeries'));
 const SortingGuideListPage = lazy(() => import('./advanced-line/sorting-guide/List'));
 const SortingGuideEditPage = lazy(() => import('./advanced-line/sorting-guide/Edit'));
 const CallTypesPage = lazy(() => import('./advanced-line/call/CallTypes'));
 const CallLogsPage = lazy(() => import('./advanced-line/call/CallLogs'));
+const ProductionScreenConfigPage = lazy(() => import('./pages/ProductionScreen/ProductionScreenConfig'));
+const ProductionScreenPage = lazy(() => import('./pages/ProductionScreen'));
 const InspectionRecordsPage = lazy(() => import('./pages/InspectionRecords'));
+const SystemOrgPage = lazy(() => import('./pages/System/Org'));
 
 function PageLoading() {
   return (
@@ -60,6 +69,18 @@ export function AppRoutes() {
       <Route path="/auth/callback" element={<AuthCallback />} />
       <Route path="/auth/notify-app" element={<NotifyAppLogin />} />
 
+      {/* 网页大屏：独立全屏页面（配置页 /line/screen 里在新窗口打开） */}
+      <Route
+        path="/line/screen/display"
+        element={
+          <AuthGate>
+            <Suspense fallback={<PageLoading />}>
+              <ProductionScreenPage />
+            </Suspense>
+          </AuthGate>
+        }
+      />
+
       {/* 受保护业务路由（统一 AppLayout） */}
       <Route
         element={
@@ -73,6 +94,7 @@ export function AppRoutes() {
 
         {/* 计划排产 */}
         <Route path="/plan" element={<Navigate to="/plan/orders" replace />} />
+        <Route path="/plan/factory-orders" element={<Suspense fallback={<PageLoading />}><FactoryOrdersPage /></Suspense>} />
         <Route path="/plan/orders" element={<Suspense fallback={<PageLoading />}><OrderLaunchList /></Suspense>} />
         <Route path="/plan/orders/launch" element={<Suspense fallback={<PageLoading />}><OrderLaunchWizard /></Suspense>} />
         <Route path="/plan/orders/:id" element={<Suspense fallback={<PageLoading />}><OrderDetail /></Suspense>} />
@@ -96,12 +118,17 @@ export function AppRoutes() {
 
         {/* 排产可视化 */}
         <Route path="/viz" element={<Navigate to="/viz/gantt" replace />} />
+        {/* 产线地图已并入工作台，旧链接重定向 */}
+        <Route path="/viz/map" element={<Navigate to="/dashboard" replace />} />
         <Route path="/viz/gantt" element={<Suspense fallback={<PageLoading />}><GanttPage /></Suspense>} />
         <Route path="/viz/load" element={<Suspense fallback={<PageLoading />}><LoadVizPage /></Suspense>} />
 
         {/* 统计分析 */}
         <Route path="/analytics" element={<Navigate to="/analytics/report" replace />} />
         <Route path="/analytics/report" element={<Suspense fallback={<PageLoading />}><AnalyticsReportPage /></Suspense>} />
+
+        {/* 系统管理 */}
+        <Route path="/system/org" element={<Suspense fallback={<PageLoading />}><SystemOrgPage /></Suspense>} />
 
         {/* 工艺管理 */}
         <Route path="/craft" element={<Navigate to="/craft/bom" replace />} />
@@ -118,6 +145,7 @@ export function AppRoutes() {
 
         {/* 高级产线业务 */}
         <Route path="/line" element={<Navigate to="/line/sorting-guide" replace />} />
+        <Route path="/line/screen" element={<Suspense fallback={<PageLoading />}><ProductionScreenConfigPage /></Suspense>} />
         <Route path="/line/sorting-guide" element={<Suspense fallback={<PageLoading />}><SortingGuideListPage /></Suspense>} />
         <Route path="/line/sorting-guide/:id" element={<Suspense fallback={<PageLoading />}><SortingGuideEditPage /></Suspense>} />
         <Route path="/line/call-types" element={<Suspense fallback={<PageLoading />}><CallTypesPage /></Suspense>} />
@@ -125,8 +153,13 @@ export function AppRoutes() {
 
         {/* 基础配置 */}
         <Route path="/master" element={<Navigate to="/master/workstations" replace />} />
+        <Route path="/master/general-settings" element={<Suspense fallback={<PageLoading />}><GeneralSettingsPage /></Suspense>} />
         <Route path="/master/area-types" element={<Suspense fallback={<PageLoading />}><AreaTypeConfigPage /></Suspense>} />
         <Route path="/master/workstations" element={<Suspense fallback={<PageLoading />}><WorkstationConfigPage /></Suspense>} />
+        <Route path="/master/materials" element={<Suspense fallback={<PageLoading />}><MaterialListPage /></Suspense>} />
+        <Route path="/master/materials/:id" element={<Suspense fallback={<PageLoading />}><MaterialDetailPage /></Suspense>} />
+        <Route path="/master/material-tags" element={<Suspense fallback={<PageLoading />}><MaterialTagsPage /></Suspense>} />
+        <Route path="/master/material-series" element={<Suspense fallback={<PageLoading />}><MaterialSeriesPage /></Suspense>} />
         <Route path="/master/measurement-equipment" element={<Suspense fallback={<PageLoading />}><MeasurementEquipmentPage /></Suspense>} />
       </Route>
 

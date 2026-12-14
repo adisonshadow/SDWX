@@ -98,6 +98,15 @@
 4. **齐套属性挂载**：5级WBS节点标记「齐套性工卡/非齐套工卡」，排产引擎自动校验物料、委外件到位状态；
 5. **非例行工卡独立WBS分支**：1.09异常返工分支，支持高优先级Insert/Recall插队排产。
 
+## 五、实现对照（2026-12-15，IPS 当前实现）
+
+- **层级落地**：`WbsNode.level` 0–4 对应 L1–L5：`ROOT → PHASE → PACKAGE → GROUP → TASK`；投产生成与 `wbs:backfill` 均按 `IPS/backend/src/lib/wbsHierarchy.ts` 的工位归类创建 PHASE/PACKAGE/GROUP，TASK 挂在工位 GROUP 下（TASK 编码 `WBS-{令号}-L5-{序号}`，阶段/作业包 `…-L2-01`/`…-L3-01`，工位组 `…-L4-L3-03-OP03`）。
+- **与 BOP/工卡**：1 条 BOP 节点 → 1 个工序实例 → 1 张工卡 → 1 条工卡任务 → 1 个 WBS TASK；`WbsNode.operationInstanceId/workCardTaskId` 与 `WorkCard.wbsNodeId` 双向回填；TASK `isRoutine/isMaterialBundle` 继承工序/工卡。
+- **1.09 异常返工分支（2026-12-15 落地）**：`POST /workcards/non-routine` 新建独立工序实例（复制参照工序标准工序，不复用原实例）+ 工卡任务，并在 ROOT 下创建 `PHASE L2-04 异常返工/追加排故阶段（1.09）→ PACKAGE L3-08 异常返工/追加排故作业包 → GROUP {工位}异常返工组 → TASK`；`isRoutine=false`、卡 `wbsNodeId` 回填、直接 `PENDING_ACCEPT` 进管道（不预占 PlanSlot，属直接插单）。WBS 调整时段/工时切换/顺延同样适用于非例行 TASK（QA F1~F4 覆盖；参照工序越令号、终态令号新增被拒）。
+- **状态**：TASK 状态跟随工卡（全部状态）；PHASE/PACKAGE/GROUP/ROOT 按 TASK 后代 rollup；全部工卡终态时令号自动收口，根同步 REPAIR_DONE/CANCELLED；空分支不参与汇总。
+- **操作约束**：仅未开工卡可调整计划时段/切换工时/批量顺延（`PENDING_EFFECTIVE` 仅可切工时）；已开工/已结束/已取消及终态令号只读；调整会同步 `WorkCard`/`WorkCardTask`/`WorkCardPlanSlot` 并校验 DAG + 跨令号半日产能；目标须为工作日；顺延按**工作日**（跳过周末/节假日）后移并整体预校验 DAG/产能；需要 `ips:wbs:write` 权限（产品技术员/生产准备技术员，超管直通）。
+- **差异说明**：示例中的 `level: 5` 文案为业务文档口径（L5）；系统 `level` 字段用 0–4 表示五层。seed-demo 旧数据的两段 `mpath`/不连续 L5 编码属历史生成逻辑，`wbs:backfill` 已补齐结构，后续将统一 seed 与投产生成逻辑。
+
 ## 四、配套JSON结构化数据（可直接导入MES/排产系统）
 ```json
 {

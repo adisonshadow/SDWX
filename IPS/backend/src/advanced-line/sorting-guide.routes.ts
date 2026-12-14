@@ -9,6 +9,7 @@ import multer from 'multer';
 import { EADAF_ROUTES } from '@fmms/shared/ips';
 import { authenticate } from '../middleware/auth.js';
 import { eadafClient } from '../eadaf/EADAFClient.js';
+import { expandScheme } from '../lib/bomTree.js';
 import { ok, fail, handleError } from '../lib/response.js';
 
 export const sortingGuideRouter = Router();
@@ -137,33 +138,38 @@ sortingGuideRouter.get('/sorting-guides/options', async (req, res) => {
     if (!bomSchemeId) {
       return ok(res, { classes: [] });
     }
-    const [nodes, materials] = await Promise.all([
-      loadAll(EADAF_ROUTES.bomSchemeNode, { bomSchemeId }),
-      materialMap(),
-    ]);
-    const parentIds = new Set(nodes.map((node) => text(node.parentId)).filter(Boolean));
-    const toItem = (node: Row) => {
-      const material = materials.get(text(node.materialId));
-      return {
-        nodeId: text(node.id),
-        materialId: text(node.materialId),
-        materialNo: text(material?.materialNo),
-        name: text(material?.name) || text(node.name),
-        quantity: Math.max(1, Number(node.quantity) || 1),
-      };
-    };
-    const classNodes = nodes.filter((node) => parentIds.has(text(node.id)));
-    const classes = classNodes.length
-      ? classNodes.map((node) => ({
-          id: text(node.id),
-          name: materialLabel(materials.get(text(node.materialId))) || text(node.name) || '物料分类',
-          items: nodes.filter((child) => text(child.parentId) === text(node.id) && child.materialId).map(toItem),
+
+    // 用展开表（含部件引用子件），否则引用部件的子件会漏槽位（IPS-086）
+    const rows = await expandScheme(bomSchemeId).catch(() => []);
+    const hasChild = (path: string) => rows.some((row) => row.path.startsWith(`${path}/`));
+
+    const toItem = (row: (typeof rows)[number]) => ({
+      nodeId: row.nodeId ?? '',
+      materialId: row.materialId ?? '',
+      materialNo: row.materialNo ?? '',
+      name: row.name ?? '',
+      quantity: Math.max(1, row.qtyPerUnit || 1),
+      itemNo: row.itemNo,
+      unit: row.unit ?? '',
+      viaRef: row.viaRef,
+    });
+
+    const classRows = rows.filter((row) => row.depth <= 1 && row.materialId && hasChild(row.path));
+    const classes = classRows.length
+      ? classRows.map((row) => ({
+          id: row.nodeId ?? '',
+          name: `${row.materialNo ?? ''} ${row.name ?? ''}`.trim() || row.itemNo || '物料分类',
+          items: rows
+            .filter((child) => child.path.startsWith(`${row.path}/`) && child.materialId)
+            .map(toItem),
         }))
-      : [{
-          id: '',
-          name: '整单',
-          items: nodes.filter((node) => node.materialId).map(toItem),
-        }];
+      : [
+          {
+            id: '',
+            name: '整单',
+            items: rows.filter((row) => row.materialId).map(toItem),
+          },
+        ];
     ok(res, { classes });
   } catch (e) {
     handleError(res, e);
