@@ -371,9 +371,9 @@ export default function SystemOrgPage() {
       render: (v) => <Tag color={v === 'ACTIVE' ? 'green' : 'red'}>{v || '—'}</Tag>,
     },
     {
-      title: '操作',
-      key: 'action',
-      width: 70,
+          title: '操作',
+          key: 'action',
+          width: 88,
       render: (_value, record: any) => (
         isPcsOrgUser(record) && !isSuperAdminUser(record) ? (
           <Button

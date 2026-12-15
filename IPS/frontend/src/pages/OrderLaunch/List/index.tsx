@@ -40,9 +40,9 @@ export default function OrderLaunchList() {
         columns={[
           ...workshopOrderColumns,
           {
-            ...TABLE_ACTION_COLUMN_BASE,
-            // 1 按钮 × 24 + 左右内边距 12×2
-            width: 1 * 24 + 12 * 2,
+                  ...TABLE_ACTION_COLUMN_BASE,
+                  // icon + 文字，单按钮
+                  width: 104,
             render: (_, record) => (
               <TableActions>
                 <TableActionButton

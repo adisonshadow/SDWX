@@ -2,6 +2,7 @@
  * BOP 结构编辑 / 排故临时搭路线（isTroubleshoot）
  */
 import { Button, Card, Drawer, Form, Input, Select, Space, Table, Typography } from 'antd';
+import { DeleteOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import FixHeaderPage from '@/components/FixHeaderPage';
@@ -398,12 +399,13 @@ export default function BopSchemeEditPage({ isTroubleshoot = false }: Props) {
               !readonly
                 ? {
                     title: '操作',
-                    width: 70,
+                    width: 100,
                     render: (_: any, r: any) => (
                       <Button
                         type="link"
                         danger
                         size="small"
+                        icon={<DeleteOutlined />}
                         onClick={() => {
                           setNodes((prev) => prev.filter((n) => n.clientKey !== r.clientKey));
                           setEdges((prev) =>
@@ -513,12 +515,13 @@ export default function BopSchemeEditPage({ isTroubleshoot = false }: Props) {
               !readonly
                 ? {
                     title: '操作',
-                    width: 70,
+                    width: 100,
                     render: (_: any, r: any) => (
                       <Button
                         type="link"
                         danger
                         size="small"
+                        icon={<DeleteOutlined />}
                         onClick={() => setEdges((prev) => prev.filter((e) => e.key !== r.key))}
                       >
                         删除

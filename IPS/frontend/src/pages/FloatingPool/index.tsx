@@ -193,9 +193,9 @@ export default function FloatingPool() {
         columns={[
           ...floatingCardColumns,
           {
-            ...TABLE_ACTION_COLUMN_BASE,
-            // 详情 + 生效 + 取消
-            width: 3 * 24 + 12 * 2,
+                  ...TABLE_ACTION_COLUMN_BASE,
+                  // 详情 + 生效 + 取消（icon + 文字）
+                  width: 220,
             render: (_, record) => (
               <TableActions>
                 <TableActionButton
@@ -203,9 +203,10 @@ export default function FloatingPool() {
                   icon={<EyeOutlined />}
                   onClick={() => navigate(`/dispatch/workcards/${record.id}`)}
                 />
-                <TableActionButton
-                  title="手动生效（推工位）"
-                  icon={<PlayCircleOutlined />}
+                    <TableActionButton
+                      title="手动生效（推工位）"
+                      label="生效"
+                      icon={<PlayCircleOutlined />}
                   onClick={() => doEffect(record.id)}
                 />
                 <TableActionButton

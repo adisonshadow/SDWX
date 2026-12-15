@@ -418,7 +418,7 @@ export default function KitPage() {
                   ...kitCardColumns,
                   {
                     ...TABLE_ACTION_COLUMN_BASE,
-                    width: 4 * 24 + 12 * 2,
+                    width: 370,
                     render: (_, record) => (
                       <TableActions>
                         <TableActionButton
@@ -542,7 +542,7 @@ export default function KitPage() {
                   },
                   {
                     ...TABLE_ACTION_COLUMN_BASE,
-                    width: 1 * 24 + 12 * 2,
+                    width: 104,
                     render: (_, record) => (
                       <TableActions>
                         <TableActionButton
@@ -649,7 +649,7 @@ export default function KitPage() {
                   },
                   {
                     ...TABLE_ACTION_COLUMN_BASE,
-                    width: 3 * 24 + 12 * 2,
+                    width: 300,
                     render: (_, record) => (
                       <TableActions>
                         <TableActionButton

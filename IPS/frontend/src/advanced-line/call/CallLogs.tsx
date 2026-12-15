@@ -8,6 +8,7 @@
  * 完成写 status=completed、completedAt、isResponded=true；没有接受人的补当前用户。
  */
 import { PageContainer } from '@ant-design/pro-components';
+import { CheckCircleOutlined } from '@ant-design/icons';
 import { Button, Popconfirm, Select, Space, Table } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { crudList, crudUpdate } from '@/services/crud';
@@ -252,7 +253,7 @@ export default function CallLogsPage() {
           {
             title: '操作',
             key: 'action',
-            width: 90,
+                  width: 100,
             render: (_, row: LogRow) =>
               isUnfinished(row) ? (
                 <Popconfirm
@@ -262,7 +263,12 @@ export default function CallLogsPage() {
                   cancelText="取消"
                   onConfirm={() => completeOne(row)}
                 >
-                  <Button type="link" loading={completingId === row.id}>
+                      <Button
+                        type="link"
+                        size="small"
+                        icon={<CheckCircleOutlined />}
+                        loading={completingId === row.id}
+                      >
                     完成
                   </Button>
                 </Popconfirm>

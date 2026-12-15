@@ -3,9 +3,9 @@
  *
  * 安灯不再用声音：每个呼叫类型选红灯 / 黄灯，measurement-exe 轮询安灯状态时按这个颜色点灯。
  */
-import { PlusOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
-import { Button, Form, Input, Modal, Select, Switch, Table, Tag } from 'antd';
+import { Button, Form, Input, Modal, Select, Space, Switch, Table, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import { crudCreate, crudDelete, crudList, crudUpdate } from '@/services/crud';
 import { request } from '@/utils/request';
@@ -134,25 +134,33 @@ export default function CallTypesPage() {
             render: (v: string) => parseRoles(v).map((id) => <Tag key={id}>{roleName(id)}</Tag>),
           },
           {
-            title: '操作',
-            render: (_, row) => (
-              <>
-                <Button type="link" onClick={() => openEdit(row)}>
-                  编辑
-                </Button>
-                <Button
-                  type="link"
-                  danger
-                  onClick={() =>
+              title: '操作',
+              width: 150,
+              render: (_, row) => (
+                <Space size={4}>
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<EditOutlined />}
+                    onClick={() => openEdit(row)}
+                  >
+                    编辑
+                  </Button>
+                  <Button
+                    type="link"
+                    size="small"
+                    danger
+                    icon={<DeleteOutlined />}
+                    onClick={() =>
                     crudDelete('service', 'CallType', row.id)
                       .then(load)
                       .catch((e: Error) => message.error(e.message))
                   }
-                >
-                  删除
-                </Button>
-              </>
-            ),
+                  >
+                    删除
+                  </Button>
+                </Space>
+              ),
           },
         ]}
       />

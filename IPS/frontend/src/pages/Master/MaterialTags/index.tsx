@@ -219,8 +219,8 @@ export default function MaterialTagsPage() {
                       v === false ? <Tag color="red">停用</Tag> : <Tag color="green">启用</Tag>,
                   },
                   {
-                    title: '操作',
-                    width: 120,
+                title: '操作',
+                width: 150,
                     render: (_, record) => (
                       <TableActions>
                         <TableActionButton

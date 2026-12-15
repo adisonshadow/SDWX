@@ -361,8 +361,8 @@ export default function AnalyticsReportPage() {
                       r.lastCalculatedAt ? new Date(r.lastCalculatedAt).toLocaleString() : '-',
                   },
                   {
-                    ...TABLE_ACTION_COLUMN_BASE,
-                    width: 1 * 24 + 12 * 2,
+                  ...TABLE_ACTION_COLUMN_BASE,
+                  width: 124,
                     render: (_, record) => (
                       <TableActions>
                         <TableActionButton

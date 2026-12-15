@@ -1,7 +1,7 @@
 /**
  * 工序详情：属性 / 工步DAG / 物料 / 引用
  */
-import { PlusOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, EyeOutlined, PlusOutlined } from '@ant-design/icons';
 import {
   Button,
   Card,
@@ -420,16 +420,17 @@ export default function ProcessOperationDetailPage() {
                         render: (v: string) => v || '—',
                       },
                       {
-                        title: '操作',
-                        width: readonly ? 80 : 140,
-                        fixed: 'right' as const,
-                        render: (_: any, r: StepRow) => (
-                          <Space size={0}>
-                            {r.id ? (
-                              <Button
-                                type="link"
-                                size="small"
-                                onClick={() =>
+                  title: '操作',
+                  width: readonly ? 96 : 170,
+                  fixed: 'right' as const,
+                  render: (_: any, r: StepRow) => (
+                    <Space size={4}>
+                      {r.id ? (
+                        <Button
+                          type="link"
+                          size="small"
+                          icon={readonly ? <EyeOutlined /> : <EditOutlined />}
+                          onClick={() =>
                                   navigate(`/craft/operations/${id}/steps/${r.id}`)
                                 }
                               >
@@ -437,10 +438,11 @@ export default function ProcessOperationDetailPage() {
                               </Button>
                             ) : null}
                             {!readonly && r.id ? (
-                              <Button
-                                type="link"
-                                danger
-                                size="small"
+                        <Button
+                          type="link"
+                          danger
+                          size="small"
+                          icon={<DeleteOutlined />}
                                 onClick={() => {
                                   modal.confirm({
                                     title: '确认删除该工步？',
@@ -584,13 +586,14 @@ export default function ProcessOperationDetailPage() {
                       },
                       !readonly
                         ? {
-                            title: '操作',
-                            width: 70,
-                            render: (_: any, r: any) => (
-                              <Button
-                                type="link"
-                                danger
-                                size="small"
+                      title: '操作',
+                      width: 100,
+                      render: (_: any, r: any) => (
+                        <Button
+                          type="link"
+                          danger
+                          size="small"
+                          icon={<DeleteOutlined />}
                                 onClick={() =>
                                   setEdges((prev) => prev.filter((e) => e.key !== r.key))
                                 }
@@ -779,13 +782,14 @@ export default function ProcessOperationDetailPage() {
                     },
                     !readonly
                       ? {
-                          title: '操作',
-                          width: 70,
-                          render: (_: any, r: any) => (
-                            <Button
-                              type="link"
-                              danger
-                              size="small"
+                      title: '操作',
+                      width: 100,
+                      render: (_: any, r: any) => (
+                        <Button
+                          type="link"
+                          danger
+                          size="small"
+                          icon={<DeleteOutlined />}
                               onClick={() =>
                                 setMaterials((prev) => prev.filter((m) => m.key !== r.key))
                               }

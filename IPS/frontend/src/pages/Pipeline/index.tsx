@@ -556,8 +556,8 @@ export default function PipelinePage() {
                         v ? <Tag color="orange">需齐套</Tag> : <Tag>无需</Tag>,
                     },
                     {
-                      ...TABLE_ACTION_COLUMN_BASE,
-                      width: 2 * 24 + 12 * 2,
+                  ...TABLE_ACTION_COLUMN_BASE,
+                  width: 140,
                       render: (_, record: WorkCardItem) => (
                         <TableActions>
                           <TableActionButton

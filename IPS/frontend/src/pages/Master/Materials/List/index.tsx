@@ -143,8 +143,8 @@ export default function MaterialListPage() {
           },
           ...materialColumns,
           {
-            ...TABLE_ACTION_COLUMN_BASE,
-            width: 200,
+                  ...TABLE_ACTION_COLUMN_BASE,
+                  width: 290,
             render: (_, record) => (
               <TableActions>
                 <TableActionButton

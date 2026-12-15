@@ -82,8 +82,8 @@ export default function ProcessOperationListPage() {
               : col,
           ),
           {
-            ...TABLE_ACTION_COLUMN_BASE,
-            width: 220,
+                  ...TABLE_ACTION_COLUMN_BASE,
+                  width: 320,
             render: (_, record) => (
               <TableActions>
                 <TableActionButton

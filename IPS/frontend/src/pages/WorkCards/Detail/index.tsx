@@ -4,6 +4,7 @@
  * 调 /api/ips/workcards/:id 取聚合数据；按状态显示接受/挂起/提交。
  */
 import { PageContainer, ProDescriptions } from '@ant-design/pro-components';
+import { CheckSquareOutlined, EyeOutlined } from '@ant-design/icons';
 import {
   Badge,
   Button,
@@ -473,14 +474,15 @@ export default function WorkCardDetail() {
                         },
                       },
                       {
-                        title: '操作',
-                        width: 100,
-                        render: (_: any, r: Record<string, any>) =>
-                          r.isInspectionPoint ? (
-                            <Button
-                              type="link"
-                              size="small"
-                              onClick={() => void openInspection(r)}
+          title: '操作',
+          width: 124,
+          render: (_: any, r: Record<string, any>) =>
+            r.isInspectionPoint ? (
+              <Button
+                type="link"
+                size="small"
+                icon={canInspect ? <CheckSquareOutlined /> : <EyeOutlined />}
+                onClick={() => void openInspection(r)}
                             >
                               {canInspect ? '检验' : '查看检验'}
                             </Button>

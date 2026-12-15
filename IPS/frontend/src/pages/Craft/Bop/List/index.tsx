@@ -119,8 +119,8 @@ export default function BopSchemeListPage() {
               : col,
           ),
           {
-            ...TABLE_ACTION_COLUMN_BASE,
-            width: 220,
+                  ...TABLE_ACTION_COLUMN_BASE,
+                  width: 340,
             render: (_, record) => (
               <TableActions>
                 <TableActionButton

@@ -442,8 +442,8 @@ export default function EngineConfigPage() {
                 render: (v) => v ?? <Text type="secondary">沿用全局</Text>,
               },
               {
-                ...TABLE_ACTION_COLUMN_BASE,
-                width: 1 * 24 + 12 * 2,
+                  ...TABLE_ACTION_COLUMN_BASE,
+                  width: 88,
                 render: (_, record) => (
                   <TableActions>
                     <TableActionButton

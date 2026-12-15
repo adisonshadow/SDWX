@@ -115,9 +115,9 @@ export default function WorkCardsList() {
         columns={[
           ...workCardColumns,
           {
-            ...TABLE_ACTION_COLUMN_BASE,
-            // 最多 3 按钮 × 24 + 左右内边距 12×2
-            width: 3 * 24 + 12 * 2,
+                  ...TABLE_ACTION_COLUMN_BASE,
+                  // 详情 + 生效 + 接受 + 齐套挂起 + 提交（icon + 文字）
+                  width: 380,
             render: (_, record) => (
               <TableActions>
                 <TableActionButton

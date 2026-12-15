@@ -2,9 +2,10 @@
  * 版本与发布总览
  */
 import { PageContainer } from '@ant-design/pro-components';
+import { EditOutlined, FileTextOutlined } from '@ant-design/icons';
 import { Button, Modal, Space, Table, Tabs } from 'antd';
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { VersionStatusTag } from '@/components/craft/VersionStatusTag';
 import { VERSION_STATUS_OPTIONS } from '@/constants/enums';
 import {
@@ -41,6 +42,7 @@ function useVersionList(
 }
 
 export default function CraftVersionsPage() {
+  const navigate = useNavigate();
   const bom = useVersionList((versionStatus) =>
     listBomSchemes({ versionStatus, pageSize: 100 }),
   );
@@ -92,11 +94,19 @@ export default function CraftVersionsPage() {
                       title: '操作',
                       width: 160,
                       render: (_, r) => (
-                        <Space>
-                          <Link to={`/craft/bom/${r.id}/edit`}>打开</Link>
-                          <Button
-                            type="link"
-                            size="small"
+                <Space size={4}>
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<EditOutlined />}
+                    onClick={() => navigate(`/craft/bom/${r.id}/edit`)}
+                  >
+                    打开
+                  </Button>
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<FileTextOutlined />}
                             onClick={async () => {
                               const res = await getBomScheme(r.id);
                               if (!isApiSuccess(res)) return;
@@ -149,11 +159,19 @@ export default function CraftVersionsPage() {
                       title: '操作',
                       width: 160,
                       render: (_, r) => (
-                        <Space>
-                          <Link to={`/craft/operations/${r.id}`}>打开</Link>
-                          <Button
-                            type="link"
-                            size="small"
+                <Space size={4}>
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<EditOutlined />}
+                    onClick={() => navigate(`/craft/operations/${r.id}`)}
+                  >
+                    打开
+                  </Button>
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<FileTextOutlined />}
                             onClick={async () => {
                               const res = await getProcessOperationBundle(r.id);
                               if (!isApiSuccess(res)) return;
@@ -211,11 +229,19 @@ export default function CraftVersionsPage() {
                       title: '操作',
                       width: 160,
                       render: (_, r) => (
-                        <Space>
-                          <Link to={`/craft/bop/${r.id}/edit`}>打开</Link>
-                          <Button
-                            type="link"
-                            size="small"
+                <Space size={4}>
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<EditOutlined />}
+                    onClick={() => navigate(`/craft/bop/${r.id}/edit`)}
+                  >
+                    打开
+                  </Button>
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<FileTextOutlined />}
                             onClick={async () => {
                               const res = await getBopSchemeBundle(r.id);
                               if (!isApiSuccess(res)) return;

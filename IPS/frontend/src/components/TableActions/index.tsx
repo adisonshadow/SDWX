@@ -13,30 +13,41 @@ export const TABLE_ACTION_COLUMN_BASE = {
 
 export function TableActions({ children }: { children: ReactNode }) {
   return (
-    <Space size={0} style={{ width: '100%', justifyContent: 'center' }}>
+    <Space size={4} style={{ width: '100%', justifyContent: 'center' }}>
       {children}
     </Space>
   );
 }
 
 type TableActionButtonProps = ButtonProps & {
+  /** 可见文字（缺省同 title）；传 label/children 时 title 作为 Tooltip 说明 */
   title: string;
+  label?: string;
 };
 
-export function TableActionButton({ title, onClick, ...rest }: TableActionButtonProps) {
-  return (
-    <Tooltip title={title}>
-      <Button
-        type="link"
-        size="small"
-        onClick={(e) => {
-          e.stopPropagation();
-          onClick?.(e);
-        }}
-        {...rest}
-      />
-    </Tooltip>
+export function TableActionButton({
+  title,
+  label,
+  children,
+  onClick,
+  ...rest
+}: TableActionButtonProps) {
+  const text = label ?? children ?? title;
+  const button = (
+    <Button
+      type="link"
+      size="small"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick?.(e);
+      }}
+      {...rest}
+    >
+      {text}
+    </Button>
   );
+  // 统一「icon + 文字」：文字与 title 一致时不额外包 Tooltip（与工厂令号操作列一致）
+  return title && title !== text ? <Tooltip title={title}>{button}</Tooltip> : button;
 }
 
 /** ProTable 操作列基础类型 */

@@ -58,8 +58,8 @@ export default function NonRoutineList() {
         columns={[
           ...nonRoutineColumns,
           {
-            ...TABLE_ACTION_COLUMN_BASE,
-            width: 2 * 24 + 12 * 2,
+                  ...TABLE_ACTION_COLUMN_BASE,
+                  width: 150,
             render: (_, record) => (
               <TableActions>
                 <TableActionButton
@@ -69,7 +69,7 @@ export default function NonRoutineList() {
                 />
                 {record.status === 'PENDING_ACCEPT' && (
                   <TableActionButton
-                    title="Recall"
+                    title="召回"
                     icon={<RollbackOutlined />}
                     onClick={() => doRecall(record.id)}
                   />

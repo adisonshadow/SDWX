@@ -171,9 +171,9 @@ export default function WorkstationConfigPage() {
         columns={[
           ...workstationColumns,
           {
-            ...TABLE_ACTION_COLUMN_BASE,
-            // 编辑 + 启停 + 删除
-            width: 3 * 24 + 12 * 2,
+                  ...TABLE_ACTION_COLUMN_BASE,
+                  // 编辑 + 启停 + 删除（icon + 文字）
+                  width: 220,
             render: (_, record) => (
               <TableActions>
                 <TableActionButton

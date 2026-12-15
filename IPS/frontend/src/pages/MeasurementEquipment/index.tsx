@@ -121,8 +121,8 @@ export default function MeasurementEquipmentPage() {
         columns={[
           ...measurementEquipmentColumns,
           {
-            ...TABLE_ACTION_COLUMN_BASE,
-            width: 2 * 24 + 12,
+                  ...TABLE_ACTION_COLUMN_BASE,
+                  width: 140,
             render: (_, record) => (
               <TableActions>
                 <TableActionButton

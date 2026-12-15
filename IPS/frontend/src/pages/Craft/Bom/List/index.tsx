@@ -131,8 +131,8 @@ export default function BomSchemeListPage() {
         columns={[
           ...bomSchemeColumns,
           {
-            ...TABLE_ACTION_COLUMN_BASE,
-            width: 240,
+                  ...TABLE_ACTION_COLUMN_BASE,
+                  width: 430,
             render: (_, record) => (
               <TableActions>
                 <TableActionButton

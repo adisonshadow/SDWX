@@ -1268,3 +1268,28 @@ pnpm exec tsx src/scripts/cleanup-legacy-demo.ts        # 仅剩 7 条 id=null
   - T3 无效 access + 无 refresh → 跳 EADAF 登录（`29527/auth/login?app=…`），`ips_auth_return` 已写入（session/local 均为 `/dispatch/kit`）；带有效 token 访问回调 → 回 `/dispatch/kit`（修复前为 `/dashboard`），token/refresh 写入正常。
 - 静态检查：`@ips/frontend` typecheck + build 通过；无 console error/warning。
 - 说明：EADAF 访问令牌 15 分钟、刷新令牌有效期由平台控制；平台会话被撤销或刷新令牌过期时仍会回登录页（预期）。多标签页各自持有同一 localStorage token；刷新单飞只在单页内去重。
+
+---
+
+## 三十一、各页面表格「操作」列统一为 icon + 文字（2026-12-15）
+
+### 31.1 调整
+
+- **基准**：`/plan/factory-orders` 的操作列（`Button type="link" size="small" icon={...}` + 文字，`Space size={4}`，固定右侧）。
+- **公共组件**（`components/TableActions/index.tsx`）：
+  - `TableActionButton` 由「纯 icon + Tooltip」改为 **icon + 文字**：默认显示 `title` 文案；新增可选 `label`（如游离池「手动生效（推工位）」显示为「生效」，Tooltip 仍保留完整说明）；`title === 文字` 时不再包 Tooltip，减少视觉噪音；
+  - `TableActions` 间距 `0 → 4`，与工厂令号一致；`TABLE_ACTION_COLUMN_BASE` 仍固定右侧、居中。
+- **共通按钮覆盖页面**（仅改公共组件即自动生效）：统计分析、BOM/BOP/标准工序列表、排产规则配置、游离工卡池、检验记录、齐套管理（齐套工卡/缺项追踪/委外看板）、物料主数据、物料标签、测量设备、非例行工卡、令号投产、工位管道、工卡作业、工位配置；并同步加宽各操作列（如 BOM 430、工卡作业 380、齐套工卡 370、物料 290、游离池 220 等），避免换行/溢出。
+- **版本动作**（`components/craft/VersionActions.tsx`）：发布/升版/作废补 icon（`SendOutlined`/`BranchesOutlined`/`StopOutlined`），列表紧凑模式间距改 4。
+- **自定义操作列补齐 icon + 文字**：
+  - 呼叫流水「完成」加 `CheckCircleOutlined`；呼叫类型「编辑/删除」加 `EditOutlined/DeleteOutlined` 并用 `Space size={4}`；
+  - 版本与发布总览三个页签：「打开」改 `EditOutlined` 按钮（原文字 Link），「摘要」加 `FileTextOutlined`；
+  - BOP 结构编辑（节点/边删除）、标准工序详情（工步查看/编辑/删除、边删除、物料删除）、工步表单（检验项编辑/删除）、工卡详情（检验/查看检验）补对应 icon 并加大操作列；
+  - 游离池/非例行等长标题：非例行「Recall」统一为中文「召回」；组织与用户操作列宽 70→88。
+- **未改**：工厂令号页（基准）、原本已是 icon + 文字的自定义列（分拣引导、区站分类、物料族/详情、组织用户等）。
+
+### 31.2 验证
+
+- `@ips/frontend` typecheck + build 通过。
+- Edge headless + CDP 批量走查 24 个页面：检查每页 `操作` 列单元格文案与溢出（`scrollWidth > clientWidth`）——全部为 icon + 文字，除首轮发现的统计分析（已 100→124 加宽）外无溢出；覆盖 工厂令号/游离池/工卡作业/齐套/物料/物料标签/物料族/工位/测量设备/检验记录/令号投产/工位管道/非例行/排产规则/统计分析/BOM/BOP/标准工序/版本发布/组织与用户/区站分类/呼叫类型/呼叫流水/分拣引导；无新增 console error。
+- 截图（BOM 方案列表，含编辑结构/引用关系/克隆/发布/升版/作废）：`docs/assets/表格操作列统一-IPS.png`。

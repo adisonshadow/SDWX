@@ -14,6 +14,7 @@ import {
   Table,
   Tag,
 } from 'antd';
+import { DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { PageContainer } from '@ant-design/pro-components';
@@ -370,19 +371,30 @@ export default function ProcessStepFormPage() {
                     render: (v: string) => v || '—',
                   },
                   {
-                    title: '操作',
-                    width: readonly ? 60 : 120,
+                  title: '操作',
+                  width: readonly ? 60 : 150,
                     render: (_: any, r: Record<string, any>) =>
                       readonly ? (
                         <Tag>只读</Tag>
                       ) : (
-                        <Space size={0}>
-                          <Button type="link" size="small" onClick={() => openItemEdit(r)}>
-                            编辑
-                          </Button>
-                          <Button type="link" size="small" danger onClick={() => removeItem(r)}>
-                            删除
-                          </Button>
+                    <Space size={4}>
+                      <Button
+                        type="link"
+                        size="small"
+                        icon={<EditOutlined />}
+                        onClick={() => openItemEdit(r)}
+                      >
+                        编辑
+                      </Button>
+                      <Button
+                        type="link"
+                        size="small"
+                        danger
+                        icon={<DeleteOutlined />}
+                        onClick={() => removeItem(r)}
+                      >
+                        删除
+                      </Button>
                         </Space>
                       ),
                   },

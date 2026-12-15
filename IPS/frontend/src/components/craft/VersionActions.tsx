@@ -1,4 +1,5 @@
 import { Button, Space } from 'antd';
+import { BranchesOutlined, SendOutlined, StopOutlined } from '@ant-design/icons';
 import { getApiErrorMessage } from '@/utils/apiResponse';
 import { message, modal } from '@/utils/antdAppApis';
 
@@ -42,11 +43,12 @@ export function VersionActions({
     : ({ size: 'middle' as const });
 
   return (
-    <Space size={compact ? 0 : undefined} wrap>
+    <Space size={compact ? 4 : undefined} wrap>
       {status === 'DRAFT' && onPublish && (
         <Button
           {...btnProps}
           type={compact ? 'link' : 'primary'}
+          icon={<SendOutlined />}
           loading={loading}
           onClick={(e) => {
             e.stopPropagation();
@@ -63,6 +65,7 @@ export function VersionActions({
       {status === 'PUBLISHED' && onRevise && (
         <Button
           {...btnProps}
+          icon={<BranchesOutlined />}
           loading={loading}
           onClick={(e) => {
             e.stopPropagation();
@@ -80,6 +83,7 @@ export function VersionActions({
         <Button
           {...btnProps}
           danger
+          icon={<StopOutlined />}
           loading={loading}
           onClick={(e) => {
             e.stopPropagation();
