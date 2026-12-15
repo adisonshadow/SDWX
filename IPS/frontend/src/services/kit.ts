@@ -12,9 +12,67 @@ export interface KitCheckResult {
   missing: number;
 }
 
+export interface KitRequirementMaterial {
+  materialNo?: string | null;
+  name?: string | null;
+  spec?: string | null;
+  modelNo?: string | null;
+  unit?: string | null;
+  tagCodes?: string | null;
+  binCode?: string | null;
+  outsourceType?: string | null;
+}
+
+export interface KitRequirementOutsourcing {
+  id?: string;
+  orderNo?: string | null;
+  partCode?: string | null;
+  partName?: string | null;
+  status?: string | null;
+  issuedAt?: string | null;
+  returnedAt?: string | null;
+  outsourceParty?: string | null;
+}
+
+export interface KitRequirementRow {
+  id?: string;
+  name?: string | null;
+  remark?: string | null;
+  dimension?: string | null;
+  materialId?: string | null;
+  materialLabel?: string | null;
+  material?: KitRequirementMaterial | null;
+  outsourcingId?: string | null;
+  outsourcing?: KitRequirementOutsourcing | null;
+  satisfied?: boolean;
+}
+
+export interface KitCardSummary {
+  id?: string;
+  workCardNo?: string;
+  name?: string | null;
+  status?: string | null;
+  priority?: string | null;
+  plannedDate?: string | null;
+  plannedHalfDay?: string | null;
+  standardHours?: string | number | null;
+  workshopOrderId?: string | null;
+  workshopOrderNo?: string | null;
+  workstationId?: string | null;
+  workstationName?: string | null;
+  operationName?: string | null;
+}
+
+export interface KitRequirementDetail {
+  items: KitRequirementRow[];
+  total?: number;
+  workCard?: KitCardSummary | null;
+  outsourcing?: KitRequirementOutsourcing[];
+}
+
 /** 某工卡齐套需求列表 */
 export function getKitRequirements(workCardId: string) {
-  return request(`/api/ips/kit/requirements/${workCardId}`);
+  return request<KitRequirementDetail>(`/api/ips/kit/requirements/${workCardId}`);
 }
 
 /** 齐套校验 */

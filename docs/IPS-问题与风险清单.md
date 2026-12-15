@@ -1187,6 +1187,12 @@ pnpm exec tsx src/scripts/cleanup-legacy-demo.ts        # 仅剩 7 条 id=null
 - 假期与加班时段是 **IPS BFF 本地全局配置**（`app-settings.json`，不随仓库提交；`IPS_SETTINGS_DIR` 可改目录），不写入 EADAF 实体模型，无需改模型/服务接口；多实例部署需共享该配置文件或后续迁移到平台配置（沿用现有通用设置约束）。
 - 历史 `holidayDates` 原已用于 WBS 工作历与排产引擎（非仅甘特），本次仅修正文案并把入口显性化，不改历史数据。
 
+### 27.4 回归脚本适配可配置工作日历（2026-12-15 晚）
+
+- 用户随后在页面配置了真实日历（`holidayDates: 2026-12-24~26`、`weekendWorkPeriods: 2026-12-15 起长期周六按工作日`），QA F4 原先把 `2027-01-16` 写死为休息日，导致「周末计划被拒」与连带产能断言失败——**这是新功能生效的正常结果，不是产品缺陷**。
+- 已调整 `scripts/qa-regression.mjs` F4：读取当前 `ScheduleConfig` + `app-settings.holidayDates/weekendWorkPeriods`，按同一规则动态计算第一个非工作日作为拒绝用例；120h 工时重排断言改为「所有时段均为工作日 + 区间内非工作日全部跳过」；不再写死周末。用户配置全程只读、未被 QA 修改（已验证前后一致）。
+- 验证：在保留用户当前日历配置的前提下 `qa:regression` **38/38 通过**；随后 `seed:gantt --apply`（仅恢复 GAN 演示数据）→ `demo:verify` PASS；用户配置保持 `holidayDates:[2026-12-24,2026-12-25,2026-12-26]`、`weekendWorkPeriods:[{startDate:2026-12-15,endDate:null,saturday:true,sunday:false}]`。
+
 ---
 
 ## 二十八、术语澄清：「游离工卡池（待生效）」是什么意思（2026-12-15）
@@ -1211,3 +1217,54 @@ pnpm exec tsx src/scripts/cleanup-legacy-demo.ts        # 仅剩 7 条 id=null
 
 - `@ips/frontend` typecheck + build 通过。
 - Edge headless + CDP 实测 `/plan/floating`：说明条、四个快捷链接、ProTable（当前 3 张待生效：GAN-WC-04/08/09）、批量生效/取消与行内操作正常渲染；无 console error/warning；截图见 `docs/assets/游离工卡池-说明-IPS.png`。
+
+---
+
+## 二十九、齐套明细物料可读化与抽屉完善（2026-12-15）
+
+### 29.1 问题与调整
+
+- **用户反馈**：`/dispatch/kit` 点「缺项明细」→「齐套明细 · WC-2611-003」中「物料」列直接显示 `materialId`（UUID），人类看不懂；明细页也偏简陋。
+- **后端**（`IPS/backend/src/routes/op.routes.ts` `GET /kit/requirements/:workCardId`）：
+  - 原样返回需求列表；现按 `materialId` 批量查物料主数据，给每条需求补 `materialLabel`（`MAT-LG-PIN · 连接销轴`）、`material`（materialNo/name/spec/modelNo/unit/tagCodes/binCode/outsourceType）、`outsourcing`（按 outsourcingId 关联的委外单号/件名/状态）；
+  - 同时返回 `workCard` 摘要（工卡号/名称/状态/优先级/计划时段/标准工时/令号编号/工位名称/工序名）与 `outsourcing` 列表，供抽屉一次取全（不再露令号/工位 UUID）。
+- **前端抽屉**（`pages/Kit/index.tsx`）：
+  - 宽度 520 → 760；顶部 `Descriptions` 工卡摘要 + 齐套进度条（总数/已满足/缺 N 项/「当前：齐套挂起」）；
+  - 需求表：维度标签（物料/人员/设备工装）、**物料名称 + 编码 + 规格/型号/单位/库位 + 标签徽标**（复用 `useMaterialTags` + `TagBadges`）、委外单号/状态、满足状态、操作（标记满足）；
+  - 新增「只看未满足（N）」过滤、刷新、打开工卡按钮；空态区分「该工卡暂无齐套需求」/「没有未满足项」；未满足优先排序；
+  - 列表同步可读化：齐套工卡列表「令号」映射为令号编号（原显示 UUID）；缺项追踪的工卡/物料列、委外看板的工卡/物料列改显示可读名称/链接（委外物料 `partCode · partName`）。
+- **注意**：`Descriptions` 的 `labelStyle/contentStyle` 在 antd 6 已废弃，改用 `styles.label/styles.content`，避免新增控制台告警。
+
+### 29.2 验证
+
+- 接口：`GET /kit/requirements/:id`（WC-2611-003）返回 `materialLabel=MAT-LG-PIN · 连接销轴`、`material={materialNo,name,unit,tagCodes...}`、`workCard={workshopOrderNo:'LG-LH-20261101', workstationName:'OP01（分拣工位）', operationName:'缺件补料与齐套复核'}`；人员/设备维度无 material 时展示需求名。
+- Edge headless + CDP 实测 `/dispatch/kit`：列表 WC-2611-003 行令号显示 `LG-LH-20261101`；打开抽屉显示物料名称/编码/型号/单位/库位/标签、令号/工位/工序/计划时段/优先级/工时、缺 2 项、当前齐套挂起；勾选「只看未满足（2）」后 4 行 → 2 行；无 console error/warning；截图见 `docs/assets/齐套明细-优化-IPS.png`。
+- `@ips/frontend` / `@ips/backend` typecheck、frontend build 通过；`qa:regression` 38/38（回归后 `seed:gantt --apply` + `demo:verify` PASS）。
+
+---
+
+## 三十、登录态自动续期（refresh token）与回跳修复（2026-12-15）
+
+### 30.1 问题与根因
+
+- **用户反馈**：写着文字时 IPS 突然跳到 EADAF 登录页，又自动跳回 `/dashboard`；认为即便 token 失效也应走 refresh token，而不是重新登录。
+- **根因**：
+  1. EADAF 用户访问令牌 `expires_in=900`（15 分钟）；IPS 前端虽在 SSO 回调保存了 `ips_refresh_token`，但 `request.ts` 401 直接 `clearAuth()` 并整页跳 `/auth/login`，`AuthGate.checkAuth()` 401/403 也直接清登录态——**从未使用 refresh token**；
+  2. `AuthCallback` 的 `useEffect` 在 React 18 `StrictMode` 下执行两次：第一次 `consumeAuthReturnPath()` 取走回跳地址并导航原页面；第二次再取已为空 → 兜底 `/` → `/dashboard`，覆盖成工作台。这也使原本的「回跳原页面」形同虚设；
+  3. 回跳地址原仅存 sessionStorage，跨整页 SSO 跳转/新标签等场景可靠性不足。
+- **修复**：
+  - `auth.ts` 新增 `refreshAccessToken()`（单飞并发 401 只发一次刷新）→ `POST /api/ips/session/refresh` → EADAF `/api/v1/auth/refresh`；成功写回新 token/refreshToken（保留 userInfo），失败返回 null；
+  - `checkAuth()`：`/auth/check` 401/403 先刷新再重校验；仅刷新失败才 `clearAuth()` 返回 false；网络错误仍离线容忍；
+  - `request.ts` 响应拦截器：401 且非 `/auth/*`、非 `/session/refresh` → 刷新并重试原请求（`_retry` 防循环）；刷新失败才清登录态并跳 `/auth/login?from=当前路径`（仅跳一次，保留 query/hash）；
+  - 回跳地址 `saveAuthReturnPath/consumeAuthReturnPath` 同时写 sessionStorage + localStorage，`clearAuth` 时清理；`AuthCallback` 只接受站内路径（拒绝 `/auth/*`、`//host`），并用 `handledRef` 保证 StrictMode 下只处理一次；`AuthGate` 回跳含 hash。
+  - 复用现有公开刷新路由（`sessionRouter` 已挂在鉴权路由之前），无需改 EADAF 模型/服务。
+
+### 30.2 验证
+
+- 接口：`POST /api/ips/session/refresh`（admin 登录返回的 refresh_token）→ 200 新 token，`/auth/check` 200；坏 refresh_token → 401「刷新令牌无效或已过期」。
+- Edge headless + CDP 端到端（模拟 access token 失效）：
+  - T1 无效 access + 有效 refresh，整页加载 `/dispatch/kit` → `checkAuth` 自动刷新 1 次，留在 `/dispatch/kit`，页面正常加载，token 已替换；
+  - T2 页面内把 access 置为无效后 SPA 跳 `/dispatch/pipeline` → axios 拦截器自动刷新 1 次并重试，页面正常加载、token 替换、未跳登录页；
+  - T3 无效 access + 无 refresh → 跳 EADAF 登录（`29527/auth/login?app=…`），`ips_auth_return` 已写入（session/local 均为 `/dispatch/kit`）；带有效 token 访问回调 → 回 `/dispatch/kit`（修复前为 `/dashboard`），token/refresh 写入正常。
+- 静态检查：`@ips/frontend` typecheck + build 通过；无 console error/warning。
+- 说明：EADAF 访问令牌 15 分钟、刷新令牌有效期由平台控制；平台会话被撤销或刷新令牌过期时仍会回登录页（预期）。多标签页各自持有同一 localStorage token；刷新单飞只在单页内去重。

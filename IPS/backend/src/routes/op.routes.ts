@@ -2136,8 +2136,89 @@ opRouter.post('/workcards/:id/submit', async (req, res) => {
 /** 齐套需求列表 */
 opRouter.get('/kit/requirements/:workCardId', async (req, res) => {
   try {
-    const result = await repo.kitRequirementRepo.listByCard(req.params.workCardId);
-    return ok(res, result);
+    const workCardId = String(req.params.workCardId ?? '');
+    const [result, card, outsourcingRes] = await Promise.all([
+      repo.kitRequirementRepo.listByCard(workCardId),
+      repo.workCardRepo.get(workCardId).catch(() => null),
+      repo.outsourcingRepo.listByCard(workCardId).catch(() => ({ items: [] as Record<string, unknown>[] })),
+    ]);
+    const materialIds = [
+      ...new Set(
+        result.items
+          .map((r) => r.materialId)
+          .filter((id): id is string => typeof id === 'string' && !!id),
+      ),
+    ];
+    const materialById = new Map<string, Record<string, unknown>>();
+    await Promise.all(
+      materialIds.map(async (mid) => {
+        const material = await repo.materialRepo.get(mid).catch(() => null);
+        if (material) materialById.set(mid, material as unknown as Record<string, unknown>);
+      }),
+    );
+    const outsourcingById = new Map<string, Record<string, unknown>>(
+      (outsourcingRes.items ?? [])
+        .filter((o) => o.id)
+        .map((o) => [String(o.id), o as unknown as Record<string, unknown>]),
+    );
+    const items = result.items.map((r) => {
+      const material = r.materialId ? materialById.get(r.materialId) ?? null : null;
+      const label = material
+        ? [material.materialNo, material.name].filter(Boolean).join(' · ')
+        : r.name || null;
+      return {
+        ...r,
+        materialLabel: label || r.materialId || null,
+        material: material
+          ? {
+              materialNo: material.materialNo ?? null,
+              name: material.name ?? null,
+              spec: material.spec ?? null,
+              modelNo: material.modelNo ?? null,
+              unit: material.unit ?? null,
+              tagCodes: material.tagCodes ?? null,
+              binCode: material.binCode ?? null,
+              outsourceType: material.outsourceType ?? null,
+            }
+          : null,
+        outsourcing: r.outsourcingId
+          ? outsourcingById.get(String(r.outsourcingId)) ?? null
+          : null,
+      };
+    });
+    // 工卡摘要 + 令号/工位/工序可读信息（避免抽屉里只看到 UUID）
+    let workCardSummary: Record<string, unknown> | null = null;
+    if (card) {
+      const [order, workstation, opInstance] = await Promise.all([
+        card.workshopOrderId
+          ? repo.workshopOrderRepo.get(String(card.workshopOrderId)).catch(() => null)
+          : Promise.resolve(null),
+        card.workstationId
+          ? repo.workstationRepo.get(String(card.workstationId)).catch(() => null)
+          : Promise.resolve(null),
+        card.operationInstanceId
+          ? repo.operationInstanceRepo.get(String(card.operationInstanceId)).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      workCardSummary = {
+        id: card.id,
+        workCardNo: card.workCardNo,
+        name: card.name,
+        status: card.status,
+        priority: card.priority,
+        plannedDate: card.plannedDate ?? null,
+        plannedHalfDay: card.plannedHalfDay ?? null,
+        standardHours: card.standardHours ?? null,
+        workshopOrderId: card.workshopOrderId ?? null,
+        workshopOrderNo: order?.workshopOrderNo ?? null,
+        workstationId: card.workstationId ?? null,
+        workstationName: workstation
+          ? `${workstation.stationNo}${workstation.name ? `（${workstation.name}）` : ''}`
+          : null,
+        operationName: opInstance?.name || card.name || null,
+      };
+    }
+    return ok(res, { ...result, items, workCard: workCardSummary, outsourcing: outsourcingRes.items ?? [] });
   } catch (e) {
     return handleError(res, e);
   }

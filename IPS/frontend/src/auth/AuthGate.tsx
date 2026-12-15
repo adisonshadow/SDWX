@@ -47,7 +47,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   }
 
   if (!authed) {
-    const returnTo = `${location.pathname}${location.search}`;
+    const returnTo = `${location.pathname}${location.search}${location.hash}`;
     saveAuthReturnPath(returnTo);
     return <Navigate to="/auth/login" replace state={{ from: returnTo }} />;
   }

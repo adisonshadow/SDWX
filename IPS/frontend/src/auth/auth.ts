@@ -110,11 +110,23 @@ export function getUserInfo<T = unknown>(): T | null {
 
 export function saveAuthReturnPath(path: string) {
   sessionStorage.setItem(AUTH_RETURN_KEY, path);
+  // 同时写一份 localStorage：SSO 跳转/新标签页/会话恢复时仍能找回原页面，避免登录后统一回 /dashboard
+  try {
+    localStorage.setItem(AUTH_RETURN_KEY, path);
+  } catch {
+    // ignore
+  }
 }
 
 export function consumeAuthReturnPath(fallback = '/'): string {
-  const saved = sessionStorage.getItem(AUTH_RETURN_KEY);
+  const saved =
+    sessionStorage.getItem(AUTH_RETURN_KEY) ?? localStorage.getItem(AUTH_RETURN_KEY);
   sessionStorage.removeItem(AUTH_RETURN_KEY);
+  try {
+    localStorage.removeItem(AUTH_RETURN_KEY);
+  } catch {
+    // ignore
+  }
   return saved || fallback;
 }
 
@@ -122,39 +134,88 @@ export function clearAuth() {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
   localStorage.removeItem(USER_INFO_KEY);
+  localStorage.removeItem(AUTH_RETURN_KEY);
   sessionStorage.removeItem(USER_INFO_KEY);
+  sessionStorage.removeItem(AUTH_RETURN_KEY);
 }
 
 export function isAuthenticated(): boolean {
   return Boolean(getToken());
 }
 
+let refreshPromise: Promise<string | null> | null = null;
+
+/**
+ * 用刷新令牌换新的访问令牌（单飞：并发 401 只发一次 refresh）。
+ * - 成功：写入新 token / refreshToken 并返回新 token；
+ * - 无刷新令牌 / 刷新失败（平台会话已撤销）：返回 null，由调用方清登录态并回登录页。
+ */
+export async function refreshAccessToken(): Promise<string | null> {
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = (async () => {
+    const refreshToken = getRefreshToken();
+    if (!refreshToken) return null;
+    try {
+      const res = await fetch('/api/ips/session/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!res.ok) return null;
+      const json = (await res.json().catch(() => ({}))) as {
+        data?: { token?: string; refreshToken?: string };
+      };
+      const token = json.data?.token;
+      if (!token) return null;
+      saveAuth(token, json.data?.refreshToken || refreshToken, getUserInfo());
+      return token;
+    } catch {
+      return null;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+  return refreshPromise;
+}
+
 /**
  * 检查登录状态。
  * - 200 → 已登录（同时刷新缓存用户资料）
- * - 401/403 → 令牌已失效（EADAF 会话被登出/踢下线），清本地令牌
+ * - 401/403 → 先尝试用刷新令牌换新访问令牌并重试；刷新失败（平台会话已撤销/无刷新令牌）才清本地令牌
  * - 网络错误 → 不踢人（离线容忍）
  */
 export async function checkAuth(): Promise<boolean> {
   const token = getToken();
   if (!token) return false;
-  try {
-    const res = await fetch(`/auth/check`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.ok) {
-      const json = (await res.json().catch(() => ({}))) as { data?: { user?: unknown } };
-      if (json.data?.user) saveAuth(token, getRefreshToken() ?? undefined, json.data.user);
-      return true;
+  const verify = async (accessToken: string) => {
+    try {
+      return await fetch(`/auth/check`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+    } catch {
+      return null;
     }
-    if (res.status === 401 || res.status === 403) {
-      clearAuth();
-      return false;
+  };
+  const accept = async (res: Response, accessToken: string) => {
+    const json = (await res.json().catch(() => ({}))) as { data?: { user?: unknown } };
+    if (json.data?.user) saveAuth(accessToken, getRefreshToken() ?? undefined, json.data.user);
+    return true;
+  };
+
+  const res = await verify(token);
+  if (res === null) return true; // 网络错误：离线容忍
+  if (res.ok) return accept(res, token);
+  if (res.status === 401 || res.status === 403) {
+    const nextToken = await refreshAccessToken();
+    if (nextToken) {
+      const retry = await verify(nextToken);
+      if (retry === null) return true;
+      if (retry.ok) return accept(retry, nextToken);
     }
-    return true;
-  } catch {
-    return true;
+    clearAuth();
+    return false;
   }
+  return true;
 }
 
 /** SSO 完成后浏览器会回到的前端站点。和当前页不同源时，sessionStorage 里的回跳地址带不回去。 */

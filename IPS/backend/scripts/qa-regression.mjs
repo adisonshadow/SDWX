@@ -941,21 +941,68 @@ async function main() {
         (nrCardAfterHour.planSlots ?? []).length === 1 && ok(nrHourRestore),
       `plan=${codeOf(nrPlanOk)}→${nrCardAfterPlan.plannedDate}/${nrTaskAfterPlan.plannedDate}；restore=${codeOf(nrRestore)}；hours=${codeOf(nrHourOk)}→sel=${nrCardAfterHour.selectedHours},est=${nrNodeAfterHour?.estimatedMinutes},slots=${(nrCardAfterHour.planSlots ?? []).length}；restoreHour=${codeOf(nrHourRestore)}`,
     );
-    // F4：工作历（周末/节假日）与工位半日产能校验
-    const weekendPlan = await call(
-      'PATCH',
-      `${API}/wbs/nodes/${nrNodeId}/plan`,
-      { plannedDate: '2027-01-16', plannedHalfDay: 'AM' },
-      H,
-    );
+    // F4：工作历（按当前配置：排产规则周六/周日开关 + 通用设置节假日/后续加班时段）与工位半日产能校验
+    // 注意：不能把周六/周日写死为休息日——厂内可通过「通用设置 → 假期与加班设置」临时把周六/周日设为工作日。
+    const calSettings = (await call('GET', `${API}/config/app-settings`, null, H)).data ?? {};
+    const calSched =
+      (await call('GET', `${API}/crud/schedule/ScheduleConfig?page=1&pageSize=20`, null, H)).data?.items?.find(
+        (c) => c.configKey === 'DEFAULT',
+      ) ?? {};
+    const calHolidays = new Set(calSettings.holidayDates ?? []);
+    const calPeriods = calSettings.weekendWorkPeriods ?? [];
+    const isWorkingDate = (ymd) => {
+      if (calHolidays.has(ymd)) return false;
+      const dow = new Date(`${ymd}T00:00:00`).getDay();
+      const inPeriod = calPeriods.some((p) => {
+        if (dow === 6 && !p.saturday) return false;
+        if (dow === 0 && !p.sunday) return false;
+        if (ymd < p.startDate) return false;
+        if (p.endDate && ymd > p.endDate) return false;
+        return true;
+      });
+      if (dow === 6) return Boolean(calSched.includeSaturday) || inPeriod;
+      if (dow === 0) return Boolean(calSched.includeSunday) || inPeriod;
+      return true;
+    };
+    const addDays = (ymd, n) => {
+      const d = new Date(`${ymd}T00:00:00`);
+      d.setDate(d.getDate() + n);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+    // 取 2027-01-10 起第一个「按当前日历确实不工作」的日期，用于验证非工作日计划被拒
+    let restDate = null;
+    for (let i = 0; i < 60; i += 1) {
+      const ymd = addDays('2027-01-10', i);
+      if (!isWorkingDate(ymd)) {
+        restDate = ymd;
+        break;
+      }
+    }
+    const weekendPlan = restDate
+      ? await call(
+          'PATCH',
+          `${API}/wbs/nodes/${nrNodeId}/plan`,
+          { plannedDate: restDate, plannedHalfDay: 'AM' },
+          H,
+        )
+      : { status: 0, message: '当前日历 60 天内无非工作日' };
     const bigHours = await call('PATCH', `${API}/wbs/nodes/${nrNodeId}/hours`, { hours: 120 }, H);
     const nrTreeBig = (await call('GET', `${API}/wbs/trees/${nrOrder.id}`, null, H)).data;
     const nrCardBig = (nrTreeBig?.cards ?? []).find((c) => c.id === nrCard.id) ?? {};
     const bigSlots = nrCardBig.planSlots ?? [];
-    const dow = (ymd) => new Date(`${ymd}T00:00:00`).getDay();
-    const bigSlotsWeekday = bigSlots.length > 0 && bigSlots.every((s) => dow(s.date) !== 0 && dow(s.date) !== 6);
-    const skippedWeekend = bigSlotsWeekday && !bigSlots.some((s) => s.date === '2027-01-16' || s.date === '2027-01-17') &&
-      bigSlots.some((s) => s.date >= '2027-01-18');
+    const bigSlotsWeekday = bigSlots.length > 0 && bigSlots.every((s) => isWorkingDate(s.date));
+    const bigRangeStart = bigSlots[0]?.date;
+    const bigRangeEnd = bigSlots[bigSlots.length - 1]?.date;
+    const restDaysInRange = [];
+    if (bigRangeStart && bigRangeEnd) {
+      let cur = bigRangeStart;
+      for (let i = 0; i < 400 && cur <= bigRangeEnd; i += 1) {
+        if (!isWorkingDate(cur)) restDaysInRange.push(cur);
+        cur = addDays(cur, 1);
+      }
+    }
+    const skippedWeekend =
+      bigSlotsWeekday && restDaysInRange.every((d) => !bigSlots.some((s) => s.date === d));
     // 同工位再建一张非例行卡（无预占时段），切工时到已占满的 2027-01-11 AM → 产能不足 400
     const nrCreate2 = await call(
       'POST',
@@ -977,11 +1024,11 @@ async function main() {
       : { status: 0, message: 'second non-routine failed' };
     const bigRestore = await call('PATCH', `${API}/wbs/nodes/${nrNodeId}/hours`, { hours: 3 }, H);
     rec(
-      'F4 工作历与产能：周末计划被拒；工时重排跳过周末；同工位满产能时段切换被拒（400）',
-      codeOf(weekendPlan) === 400 && /非工作日/.test(String(weekendPlan.message ?? '')) &&
+      'F4 工作历与产能：非工作日计划被拒；工时重排跳过非工作日；同工位满产能时段切换被拒（400）',
+      !!restDate && codeOf(weekendPlan) === 400 && /非工作日/.test(String(weekendPlan.message ?? '')) &&
         ok(bigHours) && skippedWeekend && codeOf(capacityErr) === 400 && /产能不足/.test(String(capacityErr.message ?? '')) &&
         ok(bigRestore),
-      `周末计划=${codeOf(weekendPlan)}/${weekendPlan.message}；120h 时段=${bigSlots.length} 段，全工作日=${bigSlotsWeekday}，跳过周末=${skippedWeekend}；产能=${codeOf(capacityErr)}/${capacityErr.message}；restore=${codeOf(bigRestore)}`,
+      `当前日历：休息日候选=${restDate}（节假日=${JSON.stringify([...calHolidays])}，加班时段=${JSON.stringify(calPeriods)}）；非工作日计划=${codeOf(weekendPlan)}/${weekendPlan.message}；120h 时段=${bigSlots.length} 段，全工作日=${bigSlotsWeekday}，跳过非工作日=${skippedWeekend}（区间内休息日 ${restDaysInRange.length} 天）；产能=${codeOf(capacityErr)}/${capacityErr.message}；restore=${codeOf(bigRestore)}`,
     );
   } else {
     rec('F1 非例行插单生成 1.09 异常返工 WBS 分支', false, `临时令号投产失败: ${JSON.stringify(launchNr).slice(0, 300)}`);
