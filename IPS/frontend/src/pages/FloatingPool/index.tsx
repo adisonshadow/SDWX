@@ -11,7 +11,7 @@ import {
 } from '@ant-design/icons';
 import type { ActionType } from '@ant-design/pro-components';
 import { PageContainer } from '@ant-design/pro-components';
-import { Button, Space } from 'antd';
+import { Alert, Button, Space } from 'antd';
 import { useRef, useState, type Key } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { UrlSyncedProTable } from '@/components/UrlSyncedProTable';
@@ -52,7 +52,8 @@ export default function FloatingPool() {
   const doEffect = (id: string) => {
     modal.confirm({
       title: '确认手动生效？',
-      content: '生效后工卡将进入「待接受」并推送至工位（绕过引擎自动调度）。',
+      content:
+        '生效后工卡将从「待生效」变为「待接受」，并推送到目标工位管道（绕过引擎自动调度）；工位端才可见。请先确认该工位当前允许接收、前置工序已完成。',
       onOk: async () => {
         const res = await effectWorkCard(id);
         if (!isApiSuccess(res)) {
@@ -132,6 +133,39 @@ export default function FloatingPool() {
 
   return (
     <PageContainer pageHeaderRender={() => <></>}>
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 12 }}
+        title="游离工卡池（待生效）是什么？"
+        description={
+          <div style={{ fontSize: 12.5, lineHeight: 1.8 }}>
+            <div>
+              <b>游离 = 还没进工位队列；待生效 = 工卡当前的状态名。</b>
+              投产或插单后，工卡先进入「待生效（PENDING_EFFECTIVE）」：系统已按工时规则预排好计划日期（上午/下午）与目标工位，但
+              <b>尚未推送到工位、未绑定工人</b>，工位端（OPWeb）还看不到它。
+            </div>
+            <div style={{ marginTop: 4 }}>
+              当工位管道未满、计划临近、工艺前置完成且齐套满足时，排产引擎会自动把它「生效」为「待接受」并推入对应工位管道；你也可以在右侧
+              <b>手动生效</b>（立即推工位，绕过自动调度）或<b>取消</b>（不再执行）。下游「待接受 / 待修理 / 修理中」等状态在「工卡作业」与「工位管道」查看。
+            </div>
+            <Space size={4} wrap style={{ marginTop: 6 }}>
+              <Button size="small" type="link" style={{ padding: 0 }} onClick={() => navigate('/plan/wbs')}>
+                看单台计划(WBS)
+              </Button>
+              <Button size="small" type="link" style={{ padding: 0 }} onClick={() => navigate('/viz/gantt')}>
+                去甘特图触发排产
+              </Button>
+              <Button size="small" type="link" style={{ padding: 0 }} onClick={() => navigate('/engine/config')}>
+                自动生效规则
+              </Button>
+              <Button size="small" type="link" style={{ padding: 0 }} onClick={() => navigate('/dispatch/pipeline')}>
+                工位管道
+              </Button>
+            </Space>
+          </div>
+        }
+      />
       <UrlSyncedProTable<Record<string, any>>
         actionRef={actionRef}
         rowKey="id"
@@ -170,7 +204,7 @@ export default function FloatingPool() {
                   onClick={() => navigate(`/dispatch/workcards/${record.id}`)}
                 />
                 <TableActionButton
-                  title="手动生效"
+                  title="手动生效（推工位）"
                   icon={<PlayCircleOutlined />}
                   onClick={() => doEffect(record.id)}
                 />
