@@ -58,6 +58,10 @@ export interface WorkCardDetail {
   work_card: WorkCard & { inspection_result?: InspectionResultData };
   parts: WorkCardPart[];
   wbs_node: WbsNode | null;
+  /** IPS 工序编码（ProcessOperation.operationNo，缺省回退 BOP 节点号） */
+  operation_code?: string;
+  /** IPS 工序名称（OperationInstance.name） */
+  operation_name?: string;
   work_steps?: WorkStep[];
   repair_scheme?: RepairSchemeInfo | null;
   inspection_items?: InspectionItem[];
@@ -164,7 +168,15 @@ export const createScrap = (body: {
   }>;
 }) => post(`${BASE}/scrap`, body);
 
-/** 修理记录（EADAF Bop） */
+/** 修理执行弹窗选项（来自 IPS 维修资源主数据） */
+export interface RepairOptions {
+  methods: string[];
+  equipment_toolings: string[];
+}
+
+export const fetchRepairOptions = () => get<RepairOptions>(`${BASE}/repair-options`);
+
+/** 修理记录（IPS RepairRecord） */
 export const createRepairRecord = (body: {
   method: string;
   equipment?: string;

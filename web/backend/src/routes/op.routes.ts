@@ -126,6 +126,10 @@ opRouter.get('/workcards/:id', async (req, res) => {
     const id = req.params.id;
     const work_card = await repo.workCardRepo.get(id);
     if (!work_card) return res.status(404).json({ code: 404, message: '工卡不存在', data: null });
+    // 工序实例/标准工序/标准工步模板：补工序编码、工序名称与工步模板字段；失败不影响详情主体
+    const operation = work_card.operation_instance_id
+      ? await repo.cardOperationInfo(work_card.operation_instance_id).catch(() => undefined)
+      : undefined;
     const [parts, wbsNode, inspectionRecords, workSteps, repairScheme, inspectionItems] = await Promise.all([
       repo.workCardPartRepo.listByCard(id).then((r) => r.items).catch(() => []),
       work_card.wbs_node_id
@@ -134,7 +138,10 @@ opRouter.get('/workcards/:id', async (req, res) => {
       repo.inspectionRecordRepo.listByWorkCard(id).then((r) => r.items).catch(() => []),
       // IPS 模型：工卡 → 工序实例 → 工步实例（旧卡没有工序实例时才按 WBS 兜底）
       work_card.operation_instance_id
-        ? repo.stepInstanceRepo.listByOperation(work_card.operation_instance_id).then((r) => r.items).catch(() => [])
+        ? repo.stepInstanceRepo
+            .listByOperation(work_card.operation_instance_id, operation?.process_steps_by_id)
+            .then((r) => r.items)
+            .catch(() => [])
         : work_card.wbs_node_id
           ? repo.workStepRepo.listByWbs(work_card.wbs_node_id).then((r) => r.items).catch(() => [])
           : Promise.resolve([]),
@@ -153,6 +160,8 @@ opRouter.get('/workcards/:id', async (req, res) => {
         work_card: { ...withNumericProgress(enrichedCard ?? work_card), inspection_result },
         parts,
         wbs_node: wbsNode,
+        operation_code: operation?.operation_code,
+        operation_name: operation?.operation_name,
         work_steps: workSteps,
         repair_scheme: repairScheme,
         inspection_items: inspectionItems,
@@ -627,6 +636,46 @@ opRouter.get('/outsource', async (req, res) => {
 });
 
 /** 修理记录（写入 EADAF Bop 实体） */
+/**
+ * 修理执行选项：IPS 维修资源主数据（IPS/master/RepairResource）
+ * - REPAIR_METHOD → 修理方法
+ * - EQUIPMENT / TOOLING → 修理设备/工装
+ * IPS「基础配置 → 维修资源」维护，OPWeb 弹窗只读。
+ */
+opRouter.get('/repair-options', async (_req, res) => {
+  try {
+    const result = await eadafClient.findAll<Record<string, unknown>>(
+      EADAF_ROUTES.repairResource,
+      {},
+    );
+    const rows = result.items
+      .map((row) => ({
+        resourceNo: String(row.resourceNo ?? ''),
+        name: String(row.name ?? row.resourceNo ?? '').trim(),
+        resourceType: String(row.resourceType ?? ''),
+      }))
+      .filter((row) => row.name);
+    const pick = (types: string[]) =>
+      rows
+        .filter((row) => types.includes(row.resourceType))
+        .sort(
+          (a, b) =>
+            a.resourceNo.localeCompare(b.resourceNo) || a.name.localeCompare(b.name),
+        )
+        .map((row) => row.name);
+    res.json({
+      code: 200,
+      message: 'success',
+      data: {
+        methods: [...new Set(pick(['REPAIR_METHOD']))],
+        equipment_toolings: [...new Set(pick(['EQUIPMENT', 'TOOLING']))],
+      },
+    });
+  } catch (e) {
+    handleError(res, e);
+  }
+});
+
 opRouter.post('/disposal/repair', async (req, res) => {
   try {
     const { method, equipment, process, conclusion, defect_description, work_card_id, part_id } = req.body as {

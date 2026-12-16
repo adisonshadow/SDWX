@@ -10,6 +10,7 @@ import {
   createOutsource,
   createRepairRecord,
   createScrap,
+  fetchRepairOptions,
   fetchWorkCardParts,
   updatePart,
 } from '../../../api/opApi';
@@ -30,16 +31,11 @@ function rowOf(part: WorkCardPart, index: number): PartRow {
   return { ...part, key: part.id ?? `${part.part_code}-${index}` };
 }
 
-const REPAIR_METHOD_OPTIONS = [
-  { value: 'grinding', label: '磨削' },
-  { value: 'welding', label: '焊接' },
-  { value: 'replacement', label: '换件' },
-  { value: 'adjustment', label: '调整' },
-];
-
-const METHOD_LABELS: Record<string, string> = Object.fromEntries(
-  REPAIR_METHOD_OPTIONS.map((o) => [o.value, o.label]),
-);
+/** 多选/手输值统一转成去重后的字符串数组 */
+function listOf(value: unknown): string[] {
+  const raw = Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
+  return [...new Set(raw.map((v) => String(v).trim()).filter(Boolean))];
+}
 
 function disposalTagColor(result?: DisposalResult | string): string {
   switch (result) {
@@ -72,6 +68,11 @@ export default function RepairBoard({ cardId }: { cardId: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [repairForm] = Form.useForm();
   const [scrapForm] = Form.useForm();
+  const [repairOptions, setRepairOptions] = useState<{ methods: string[]; equipment_toolings: string[] }>({
+    methods: [],
+    equipment_toolings: [],
+  });
+  const [repairOptionsLoading, setRepairOptionsLoading] = useState(false);
 
   const load = useCallback(() => {
     fetchWorkCardParts(cardId)
@@ -88,6 +89,29 @@ export default function RepairBoard({ cardId }: { cardId: string }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  // 选项来自 IPS「基础配置 → 维修资源」；失败不阻塞，仍可手输添加
+  useEffect(() => {
+    let cancelled = false;
+    setRepairOptionsLoading(true);
+    fetchRepairOptions()
+      .then((res) => {
+        if (cancelled) return;
+        setRepairOptions({
+          methods: Array.isArray(res.methods) ? res.methods : [],
+          equipment_toolings: Array.isArray(res.equipment_toolings)
+            ? res.equipment_toolings
+            : [],
+        });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setRepairOptionsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const selectedParts = useMemo(
     () => parts.filter((p) => selectedKeys.includes(p.key)),
@@ -169,12 +193,23 @@ export default function RepairBoard({ cardId }: { cardId: string }) {
   const handleRepairOk = async () => {
     try {
       const v = await repairForm.validateFields();
+      const methods = listOf(v.methods);
+      const equipmentToolings = listOf(v.equipment_toolings);
+      const methodText = methods.join('、');
+      const equipmentText = equipmentToolings.join('、');
+      // EADAF RepairRecord 字段长度：repairMethod 64、equipmentTooling 256
+      if (methodText.length > 64) {
+        throw new Error('修理方法合计最多 64 个字符，请减少选择');
+      }
+      if (equipmentText.length > 256) {
+        throw new Error('修理设备/工装合计最多 256 个字符，请减少选择');
+      }
       setSubmitting(true);
       await Promise.all(
         selectedParts.map((part) =>
           createRepairRecord({
-            method: METHOD_LABELS[v.method] ?? v.method,
-            equipment: v.equipment,
+            method: methodText,
+            equipment: equipmentText || undefined,
             process: v.process,
             conclusion: v.conclusion,
             defect_description: v.defect_description,
@@ -309,11 +344,43 @@ export default function RepairBoard({ cardId }: { cardId: string }) {
           已选零件：{selectedSummary}
         </Paragraph>
         <Form form={repairForm} layout="vertical">
-          <Form.Item label="修理方法" name="method" rules={[{ required: true, message: '请选择修理方法' }]}>
-            <Select size="large" options={REPAIR_METHOD_OPTIONS} />
+          <Form.Item
+            label="修理方法"
+            name="methods"
+            rules={[
+              {
+                validator: (_, value) =>
+                  listOf(value).length
+                    ? Promise.resolve()
+                    : Promise.reject(new Error('请选择修理方法')),
+              },
+            ]}
+            extra="可多选；也可直接输入后回车添加，支持逗号/顿号分隔多项"
+          >
+            <Select
+              mode="tags"
+              size="large"
+              placeholder="选择或输入修理方法"
+              loading={repairOptionsLoading}
+              tokenSeparators={[',', '，', '、']}
+              allowClear
+              options={repairOptions.methods.map((name) => ({ value: name, label: name }))}
+            />
           </Form.Item>
-          <Form.Item label="修理设备/工装" name="equipment">
-            <Input size="large" placeholder="设备编号/工装" />
+          <Form.Item
+            label="修理设备/工装"
+            name="equipment_toolings"
+            extra="可多选；也可直接输入后回车添加"
+          >
+            <Select
+              mode="tags"
+              size="large"
+              placeholder="选择或输入设备/工装"
+              loading={repairOptionsLoading}
+              tokenSeparators={[',', '，', '、']}
+              allowClear
+              options={repairOptions.equipment_toolings.map((name) => ({ value: name, label: name }))}
+            />
           </Form.Item>
           <Form.Item label="故障/缺陷描述" name="defect_description">
             <TextArea rows={2} />

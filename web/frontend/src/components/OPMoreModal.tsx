@@ -26,7 +26,7 @@ import {
   OP_FONT_SCALES,
 } from '../hooks/useOpFontScale';
 import {
-  WORKSTATION_TYPES,
+  OP_WORKSTATION_TYPES,
   WORKSTATION_TYPE_LABELS,
   type WorkstationType,
   type OpFontScale,
@@ -309,7 +309,7 @@ export default function OPMoreModal({
 
         {view === 'station' && (
           <div className="op-more-menu">
-            {WORKSTATION_TYPES.map((type) => (
+            {OP_WORKSTATION_TYPES.map((type) => (
               <button
                 key={type}
                 type="button"
@@ -317,8 +317,10 @@ export default function OPMoreModal({
                 onClick={() => switchStation(type)}
               >
                 <SwapOutlined />
-                <span>{WORKSTATION_TYPE_LABELS[type]}</span>
-                <span className="op-more-item-code">{stationCodes[type]?.join(' / ') ?? ''}</span>
+                <span className="op-more-item-label">{WORKSTATION_TYPE_LABELS[type]}</span>
+                {stationCodes[type]?.length ? (
+                  <span className="op-more-item-code">{stationCodes[type].join(' / ')}</span>
+                ) : null}
               </button>
             ))}
             <button

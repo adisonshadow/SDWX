@@ -33,6 +33,8 @@
 | 检验项 | `IPS/inspection/InspectionItem` | 补了 `itemCode`、`partCode`、`wbsNodeId`、`measureToolCode`、`requirePhoto`、`inspectionMethod`、`qualityCriteria` |
 | 检验记录 | `IPS/inspection/InspectionRecord` | 补了 `photoObjectId`、`workCardId` |
 | 测量设备 | `IPS/master/MeasurementEquipment` | 连接参数在 `connectionParams`（JSON 文本） |
+| 维修资源 / 修理方法 | `IPS/master/RepairResource` | 资源类型枚举 `IPS:master:ResourceType`：`REPAIR_METHOD`（修理方法）、`EQUIPMENT`（设备）、`TOOLING`（工装工具）、`GAUGE`（量具）、`CONSUMABLE`（辅料耗材）。OPWeb 修理执行弹窗「修理方法」取 `REPAIR_METHOD`，「修理设备/工装」取 `EQUIPMENT`/`TOOLING`；在 IPS「基础配置 → 维修资源」维护；初始化用 `IPS/backend/src/scripts/setup-repair-options.ts` |
+| 修理记录 | `IPS/production/RepairRecord` | `repairMethod` / `equipmentTooling` 为字符串字段（64 / 256）；OPWeb 多选多个值用「、」连接保存，超长由前端拦截。字段 `recordNo`/`workCardId`/`partCode` 等见实体定义 |
 | 工卡零件 | `IPS/production/WorkCardPart` | `partCode = Material.materialNo`（与 `InspectionItem.partCode` 对齐）；`status` 枚举为大写 `PENDING/REPAIRED/SCRAPPED/COMPLETED/PROCESSING`（历史演示数据存在小写 `pending/done`，BFF 读写归一）；2026-12-14 起投产后按工序材料 ∪ BOM 命中本卡检验项生成 |
 | 委外 | `IPS/production/WorkCardOutsourcing` | 不再写 `fmms/service/OutsourceOrder`。补了 `orderNo`、`partCode`、`partName`、`quantity`、`operatorName` |
 | 报废 | `IPS/production/ScrapRecord` | |
@@ -55,7 +57,7 @@
 | 委外 `received` / `completed` / `cancelled` | `RETURNED` / `ACCEPTED` / `CANCELLED` |
 | 测量设备 `online` / `offline` | `normal` / `fault` |
 
-专机工位（2026-12-14 起为独立类型 `special`）：`WS-DIS/WASH/ASM/TEST/STORE/EXC` 的 `stationType=special`；`seed-demo.ts` 同步，存量空 `stationType` 工卡已按工位回填。OPWeb 以 `special` 独立入口展示，不再混入 `repair`/`inspection_large`。`mapWorkstation` 对空/未知 `stationType` 归 `special`。
+专机工位（2026-12-14 起为独立类型 `special`）：`WS-DIS/WASH/ASM/TEST/STORE/EXC` 的 `stationType=special`；`seed-demo.ts` 同步，存量空 `stationType` 工卡已按工位回填。`mapWorkstation` 对空/未知 `stationType` 归 `special`。OPWeb 工位选择/切换工位入口自 2026-12-16 起只展示五类，不再展示「专机工位」；数据与 `special` 类型保留。
 
 不再把 IPS 工卡复制到 `fmms/production/WorkCard`。`POST /api/hooks/ips-workcard` 和 `IPS_HOOK_TOKEN` 已去掉。派工就是 IPS 工卡变为可执行，工位直接改这张工卡。
 

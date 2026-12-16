@@ -1293,3 +1293,79 @@ pnpm exec tsx src/scripts/cleanup-legacy-demo.ts        # 仅剩 7 条 id=null
 - `@ips/frontend` typecheck + build 通过。
 - Edge headless + CDP 批量走查 24 个页面：检查每页 `操作` 列单元格文案与溢出（`scrollWidth > clientWidth`）——全部为 icon + 文字，除首轮发现的统计分析（已 100→124 加宽）外无溢出；覆盖 工厂令号/游离池/工卡作业/齐套/物料/物料标签/物料族/工位/测量设备/检验记录/令号投产/工位管道/非例行/排产规则/统计分析/BOM/BOP/标准工序/版本发布/组织与用户/区站分类/呼叫类型/呼叫流水/分拣引导；无新增 console error。
 - 截图（BOM 方案列表，含编辑结构/引用关系/克隆/发布/升版/作废）：`docs/assets/表格操作列统一-IPS.png`。
+
+---
+
+## 三十二、OPWeb 工卡详情与 IPS 数据一致性修复（2026-12-16）
+
+### 32.1 发现
+
+以工卡 `WC-2611-006`（`e03cf1da-aa8e-4820-9645-ed496031c8da`）对比 OPWeb BFF 响应与 EADAF/IPS 原始记录：
+
+1. **工步展示字段映射错误**：`web/backend/src/eadaf/ipsMap.ts` 的 `mapStepInstance` 把 `StepInstance.inspectionResult` 映射成 `quality_standard`（库内 17 个非 `PENDING` 工步会把「质量标准」显示成 `PASS/FAIL`）；`operation_content` 直接复制 `row.name`（与标题重复）；`tool_code` 未映射（IPS 无工步级工具）；标准工步 `ProcessStep.name`（如 S01 `—准备`、S03 `—检验确认`）、`inspectionSpec`、`standardHours` 未接入。
+2. **S03 检验项范围不一致**：IPS 详情抽屉按 `processStepId` 拉取 S03 共 **6 项**，含非本卡的 `INS-INS-002-NLG-T1`（前起支柱外径，`partCode=MAT-NLG-STRUT`）；OPWeb 按本卡零件过滤为 **5 项**（3 个零件只匹配 5 项）。共用标准工步时，IPS 未按工卡零件过滤，存在错录其他产品检验项的风险。
+3. **IPS 保存检验记录缺 `workCardId`**：`IPS/frontend/src/pages/WorkCards/Detail/index.tsx` 创建 `InspectionRecord` 的 body 只有 `stepInstanceId / inspectionItemId / ...`；EADAF 探针确认存储为 `workCardId=null`。OPWeb 按 `workCardId` 汇总检验记录，IPS 录入结果在 OPWeb 不可见，OPWeb 再保存时还可能产生重复记录。
+4. **「工序编码」永远为空**：OPWeb 取 `WbsNode.processCode`，库内 168 个 WBS 节点全为空；IPS 有 `ProcessOperation.operationNo=OP-INS-002` 与 `OperationInstance.sourceNodeNo=M06-OP-INS-002`。
+5. **默认首步后看板为 0 项**：S01/S02 非检验点，S03（`isMandatoryInspection=true`）才有 5 个本卡检验项；内嵌 `InspectionBoard` 按当前工步过滤，默认 S01 时显示「该工步下没有检测项」。（原 IPS-079 用「首开自动定位 S03」规避；2026-12-15 按用户要求改为默认第一步，本轮补提示。）
+
+### 32.2 修复
+
+- **WEB 共享类型** `packages/shared/src/types.ts`：`WorkStep` 新增 `step_status / inspection_result / process_step_name / inspection_spec / is_mandatory_inspection / standard_hours`；旧 `operation_content / quality_standard / tool_code` 标记废弃、不再映射。
+- **web BFF 映射** `web/backend/src/eadaf/ipsMap.ts`：`mapStepInstance` 接收可选标准工步模板，补模板名称、检验规范、标准工时、强制检验、排序；检验结果只放在 `inspection_result`，不再冒充质量标准。
+- **web BFF 取数** `web/backend/src/eadaf/repositories.ts`：新增 `cardOperationInfo`（`OperationInstance → ProcessOperation → ProcessStep`，工序编码取 `operationNo`，缺省回退 `sourceNodeNo`）；`listByOperation` 支持传入标准工步映射。`GET /api/op/workcards/:id` 返回 `operation_code / operation_name`，工步带模板字段。`migrate-inspection.ts` 改读 `step.inspection_result`。
+- **OPWeb 详情** `web/frontend/src/pages/op/WorkCardDetail.tsx`：工序/工序编码改取 IPS 工序实例与标准工序；工步标题用 `process_step_name`；展示工步编码、检验点（强制标注）、标准工时、检验规范、执行状态、检验结果（Tag），移除无数据来源的「使用工具」「操作内容」和错误的「质量标准」。
+- **OPWeb 看板提示** `web/frontend/src/pages/op/secondary/InspectionBoard.tsx`：保持默认第一步；当前工步无检测项时提示 `当前工步 S01 没有检测项；本卡检验项在 S03`（按实际含检验项的工步动态生成）。
+- **IPS 管理端** `IPS/backend/src/routes/op.routes.ts` + `IPS/frontend/src/pages/WorkCards/Detail/index.tsx`：工卡详情聚合多返回 `parts`；检验抽屉按本卡零件过滤检验项（未填 `partCode` 的通用项保留；本卡无零件数据时不过滤，与 OPWeb 同口径）；保存检验记录补 `workCardId`。
+
+### 32.3 验证
+
+- 各包 `tsc --noEmit`：`@fmms/shared`、`@fmms/web-bff`、`@fmms/web`、`@ips/backend`、`@ips/frontend` 全部通过。
+- 真实数据接口：`WC-2611-006` 返回 `operation_code=OP-INS-002`；S01/S02/S03 标题模板名分别为 `—准备 / —作业 / —检验确认`，标准工时 `1.7`，S03 `inspection_spec` 非空、`is_mandatory_inspection=true`，`quality_standard / operation_content / tool_code` 均不再返回；`WC-2611-H41` 的 S03 `inspection_result=PASS`、`step_status=DONE`，不会再显示成质量标准。
+- OPWeb 页面（无头 Chrome + 真实 BFF 响应）：默认 S01 标题「…—准备」、工序编码 `OP-INS-002`、看板提示正确；切到 S03 显示「是（强制）」、检验规范与 5 项本卡检验项，无页面报错。
+- IPS 侧：S03 原始 6 项经本卡 3 个零件过滤后 5 项（丢弃 `MAT-NLG-STRUT`）；EADAF 探针创建带 `workCardId` 的检验记录可持久化并回读一致，随后已删除（最终 40 条记录全部有 `workCardId`）。
+
+---
+
+## 三十三、OPWeb 工位选择移除「专机工位」入口与切换工位长编码显示修复（2026-12-16）
+
+### 33.1 用户反馈与核实
+
+- 用户反馈「更多 → 切换工位」列表出现「专机工位」，怀疑是测试数据；同时该行长工位编码把卡片撑坏（工位类型标签被挤成竖排、编码溢出卡片）。
+- 核实：专机工位不是本轮测试数据，而是 2026-12-14 NEW-005 引入的既有第六类工位 `special`；当前 EADAF 有 6 个专机站（`WS-ASM-01 / WS-DIS-01 / WS-EXC-01 / WS-STORE-01 / WS-TEST-01 / WS-WASH-01`）和 11 张 `stationType=special` 工卡。本轮按用户要求从 OPWeb 入口移除，数据、类型定义和看板兼容层暂保留，避免误删真实数据。
+
+### 33.2 修复
+
+- `packages/shared/src/constants.ts` 新增 `OP_WORKSTATION_TYPES`（仅分拣/故检1/故检2/修理/收发五类）；`OPMoreModal`「切换工位」、`StationSelect` 工位选择页、`MainScreen` `?type=` 校验统一只用五类；历史本地配置若停留在 `special`，按未选择处理并回工位选择页。
+- `special` 仍保留在 `WORKSTATION_TYPES`、BFF `mapWorkstation` 兜底和数据中，避免影响既有工卡/看板；如后续决定把 6 个专机站归并到五类或删除 11 张卡，需要另做数据迁移。
+- `op-theme.css` + `OPMoreModal.tsx`：工位类型标签 `flex:none / white-space:nowrap` 不再被压缩；右侧工位编码区域 `flex:1 / min-width:0 / white-space:normal / overflow-wrap:anywhere / text-align:right`，长列表自动折行；菜单项补 `box-sizing:border-box` 与上下内边距。
+
+### 33.3 验证
+
+- `@fmms/shared`、`@fmms/web` typecheck 通过。
+- 无头 Chrome（mock 6 个 repair 工位编码）：切换工位列表无「专机工位」；五类标签均为单行；修理行的 6 个编码在按钮内折成两行，按钮/编码的 `scrollWidth - clientWidth` 均为 0，编码右边界不超出按钮；「重新选择工位」页只显示五类，无「专机工位」；无控制台报错。
+
+---
+
+## 三十四、修理执行：修理方法/设备工装选项配置与 OPWeb 多选（2026-12-16）
+
+### 34.1 现状与定位
+
+- 用户问「修理方法、修理设备/工装在 IPS 哪里配置选择项」，并要求 OPWeb 支持多选和手输添加。
+- 核查：OPWeb 修理执行弹窗原来把 4 个方法（磨削/焊接/换件/调整）写死在 `RepairBoard.tsx`，设备/工装是手输 Input；IPS 里虽已有 `IPS/master/RepairResource`（维修资源，含设备/工装/量具/辅料）但没有页面，没有任何地方可配置这些选项；EADAF 中 `RepairMethod` 枚举（大修/检修/检测/油封/排故）是工令/BOP 的修理方式，不是这里的修理执行方法。
+- 现按用户要求补全配置入口：`IPS:master:ResourceType` 增 `REPAIR_METHOD`（修理方法）；修理方法/设备/工装统一在「基础配置 → 维修资源」维护。
+
+### 34.2 修复
+
+- **EADAF 字典**：枚举 `IPS:master:ResourceType` 增加 `REPAIR_METHOD`（修理方法）；初始数据补 4 条 `REPAIR_METHOD` 维修资源（`RES-METHOD-01..04`：磨削/焊接/换件/调整），并写入 `seed-demo.ts`。`docs/apis.json` 刷新、`schemaMeta.ts` 重新生成；枚举是数据层字典且服务接口通过 `getADBEnumByCode` 引用枚举，实测创建 REPAIR_METHOD 资源成功、无需重启 EADAF。
+- **初始化脚本**：`IPS/backend/src/scripts/setup-repair-options.ts`（幂等，默认 dry-run；`--apply` 写入；package 脚本 `repair:options:setup`）。
+- **IPS 页面**：新增 `/master/repair-resources`「维修资源」页与菜单（基础配置 → 维修资源），通过通用 CRUD 管理 `RepairResource`（资源编号/名称/类型/默认工位/备注）；页面说明 OPWeb 的映射口径。前端 `constants/enums.ts` 增加 `RESOURCE_TYPE_OPTIONS/LABELS`，`services/master.ts` 增加 RepairResource CRUD。
+- **OPWeb BFF**：新增认证接口 `GET /api/op/repair-options`，读取 `IPS/master/RepairResource` 并返回 `methods`（`REPAIR_METHOD` 名称，按 resourceNo 排序去重）与 `equipment_toolings`（`EQUIPMENT`/`TOOLING` 名称）。
+- **OPWeb 弹窗**：`RepairBoard.tsx` 打开时加载上述选项；「修理方法」「修理设备/工装」均改为 `Select mode="tags"`（多选 + 输入回车添加；支持逗号/顿号分隔）；保存时把数组以「、」连接写入 `RepairRecord.repairMethod/equipmentTooling`，按字段长度 64/256 校验。
+
+### 34.3 验证
+
+- 全部相关包 typecheck 通过：`@fmms/shared`、`@fmms/web-bff`、`@fmms/web`、`@ips/backend`、`@ips/frontend`。
+- 真实数据：EADAF `RepairResource` 共 10 条（原 6 + 方法 4）；Web BFF `GET /api/op/repair-options` 返回 methods=`磨削, 焊接, 换件, 调整`，equipment_toolings=`气动量仪检测台, 桥式三坐标测量机, 荧光渗透检测台, 修理专用工装套件`。
+- 无头 Chrome：修理弹窗两个字段均渲染为多选（`ant-select-multiple`）；选择 磨削+焊接 并手输 `激光熔覆`，设备/工装选择 修理专用工装套件 并手输 `自制夹具`，提交请求为 `method="磨削、焊接、激光熔覆"`、`equipment="修理专用工装套件、自制夹具"`、`part_id` 正确；无页面异常。
+- 无头 Chrome（IPS 页面，mock BFF）：`/master/repair-resources` 渲染 6 条维修资源（4 条修理方法 + 工装 + 设备），类型标签、默认工位中文名正确；菜单「基础配置 → 维修资源」可展开找到；新建弹窗含 5 个字段，类型下拉含「修理方法」等 5 项，提交 body 为 `{resourceNo:'RES-METHOD-05',name:'喷涂',resourceType:'REPAIR_METHOD'}`；IPS 前端 `pnpm run build` 通过。
+- 注意：OPWeb 手输值不落维修资源字典（只存该修理记录）；字段 64/256 字符上限来自现有 RepairRecord 模型，超长会提示。

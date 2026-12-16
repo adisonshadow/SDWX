@@ -100,6 +100,7 @@ export const appRouteMeta: AppRouteMeta[] = [
   { path: '/master/material-tags', name: '物料标签' },
   { path: '/master/material-series', name: '物料族' },
   { path: '/master/measurement-equipment', name: '测量设备', icon: 'ExperimentOutlined' },
+  { path: '/master/repair-resources', name: '维修资源' },
 ];
 
 /** 精确 / 动态 / 最长前缀匹配路由元数据 */

@@ -206,13 +206,71 @@ export const workCardPartRepo = {
     eadafClient.create<Row>(R.workCardPart, toPart(body)).then(mapPart),
 };
 
+/** 工卡工序上下文：工卡 → OperationInstance → ProcessOperation → ProcessStep */
+export interface CardOperationInfo {
+  operation_instance_id?: string;
+  process_operation_id?: string;
+  /** 工序编码：标准工序 operationNo，缺省回退 BOP 节点号 sourceNodeNo */
+  operation_code?: string;
+  /** 工序名称：工序实例 name，缺省回退标准工序 name */
+  operation_name?: string;
+  process_steps_by_id: Map<string, Row>;
+}
+
+/**
+ * 解析工卡的工序实例/标准工序/标准工步模板。
+ * 详情页用它补「工序名称/工序编码」以及工步的模板名称、检验规范、标准工时。
+ */
+export async function cardOperationInfo(
+  operationInstanceId: string | undefined,
+): Promise<CardOperationInfo> {
+  if (!operationInstanceId) return { process_steps_by_id: new Map() };
+  const opInst = await findRawId(IPS_ROUTES.operationInstance, operationInstanceId);
+  const processOperationId = asText(opInst?.processOperationId);
+  const [processOperations, processSteps] = await Promise.all([
+    // EADAF Find 不支持按 id 过滤；标准工序数量有限，拉全后本地匹配
+    eadafClient
+      .findAll<Row>(IPS_ROUTES.processOperation)
+      .catch(() => ({ items: [] as Row[] })),
+    processOperationId
+      ? eadafClient
+          .findAll<Row>(IPS_ROUTES.processStep, { filter: { operationId: processOperationId } })
+          .catch(() => ({ items: [] as Row[] }))
+      : Promise.resolve({ items: [] as Row[] }),
+  ]);
+  const processOperation = processOperationId
+    ? processOperations.items.find((row) => row.id === processOperationId)
+    : undefined;
+  return {
+    operation_instance_id: operationInstanceId,
+    process_operation_id: processOperationId,
+    operation_code: asText(processOperation?.operationNo) ?? asText(opInst?.sourceNodeNo),
+    operation_name: asText(opInst?.name) ?? asText(processOperation?.name),
+    process_steps_by_id: new Map(
+      processSteps.items.filter((row) => row.id).map((row) => [String(row.id), row]),
+    ),
+  };
+}
+
 // ============ 工步实例（IPS production/StepInstance）============
 export const stepInstanceRepo = {
-  /** 某工序实例下的工步实例（按 stepNo 排序） */
-  listByOperation: async (operationInstanceId: string): Promise<FindResult<WorkStep>> => {
+  /**
+   * 某工序实例下的工步实例（按 sortOrder/stepNo 排序）。
+   * processStepsById 传入标准工步模板时，会一并带出模板名称、检验规范、标准工时等展示字段。
+   */
+  listByOperation: async (
+    operationInstanceId: string,
+    processStepsById?: Map<string, Row>,
+  ): Promise<FindResult<WorkStep>> => {
     const res = await eadafClient.findAll<Row>(R.stepInstance, { filter: { operationInstanceId } });
     const items = res.items
-      .map((row) => mapStepInstance(row))
+      .map((row) => {
+        const template =
+          processStepsById && row.processStepId
+            ? processStepsById.get(String(row.processStepId))
+            : undefined;
+        return mapStepInstance(row, undefined, undefined, template);
+      })
       .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
     return { ...res, items };
   },

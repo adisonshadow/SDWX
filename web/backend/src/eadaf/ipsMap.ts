@@ -231,8 +231,18 @@ export function toBop(
   });
 }
 
-/** IPS StepInstance → 工位端 WorkStep 视图 */
-export function mapStepInstance(row: Row, _workCardId?: string, wbsNodeId?: string): WorkStep {
+/**
+ * IPS StepInstance → 工位端 WorkStep 视图。
+ * template 为该实例对应的标准工步 ProcessStep（可选），用于补名称/检验规范/标准工时/强制检验/排序。
+ * 注意：旧 fmms 的 operation_content / quality_standard / tool_code 在 IPS 中没有对应字段，不再映射；
+ * 检验结果只放在 inspection_result，绝不能拿来当质量标准。
+ */
+export function mapStepInstance(
+  row: Row,
+  _workCardId?: string,
+  wbsNodeId?: string,
+  template?: Row,
+): WorkStep {
   const stepNo = text(row.stepNo);
   return {
     id: text(row.id),
@@ -241,9 +251,13 @@ export function mapStepInstance(row: Row, _workCardId?: string, wbsNodeId?: stri
     wbs_node_id: wbsNodeId,
     process_step_id: text(row.processStepId),
     is_inspection_point: row.isInspectionPoint === true,
-    operation_content: text(row.name),
-    quality_standard: text(row.inspectionResult) === 'PENDING' ? undefined : text(row.inspectionResult),
-    sort_order: Number(stepNo?.replace(/\D/g, '')) || 0,
+    step_status: text(row.status),
+    inspection_result: text(row.inspectionResult),
+    process_step_name: text(template?.name),
+    inspection_spec: text(template?.inspectionSpec),
+    is_mandatory_inspection: template ? bool(template.isMandatoryInspection) : undefined,
+    standard_hours: text(template?.standardHours),
+    sort_order: num(template?.sortOrder) ?? (Number(stepNo?.replace(/\D/g, '')) || 0),
     remark: text(row.remark),
     created_at: text(row.created_at) ?? text(row.createdAt),
     updated_at: text(row.updated_at) ?? text(row.updatedAt),

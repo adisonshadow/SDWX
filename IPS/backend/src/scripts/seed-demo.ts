@@ -999,6 +999,10 @@ async function main(): Promise<void> {
     ['RES-TOOL-REP', '修理专用工装套件', 'TOOLING', 'OP03'],
     ['RES-GAUGE-01', '数显千分尺（班组量具）', 'GAUGE', 'OP02-1'],
     ['RES-CONSUM-01', '清洗剂/防锈油辅料', 'CONSUMABLE', 'OP04'],
+    ['RES-METHOD-01', '磨削', 'REPAIR_METHOD', 'OP03'],
+    ['RES-METHOD-02', '焊接', 'REPAIR_METHOD', 'OP03'],
+    ['RES-METHOD-03', '换件', 'REPAIR_METHOD', 'OP03'],
+    ['RES-METHOD-04', '调整', 'REPAIR_METHOD', 'OP03'],
   ];
   for (const [no, name, type, stationKey] of resources) {
     await create(

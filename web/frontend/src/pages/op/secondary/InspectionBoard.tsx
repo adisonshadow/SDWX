@@ -30,6 +30,7 @@ import type {
   InspectionResultItem,
   InspectionResult as ResultType,
   MeasuringTool,
+  WorkStep,
 } from '@fmms/shared';
 import type { OPHeaderButton } from '../../../components/OPHeader';
 
@@ -94,6 +95,7 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
   const { selectedStepId } = useOpContext();
   const [view, setView] = useState<ViewMode>('inspect');
   const [items, setItems] = useState<InspectionItem[]>([]);
+  const [workSteps, setWorkSteps] = useState<WorkStep[]>([]);
   const [loading, setLoading] = useState(true);
   const [values, setValues] = useState<Record<string, number | undefined>>({});
   const [textValues, setTextValues] = useState<Record<string, string | undefined>>({});
@@ -194,6 +196,7 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
     Promise.all([fetchWorkCardDetail(cardId), fetchInspectionItems({ workCardId: cardId }), fetchMeasuringTools()])
       .then(([detail, itemsRes, toolsRes]) => {
         setItems(itemsRes.items);
+        setWorkSteps(detail.work_steps ?? []);
         const toolMap: Record<string, MeasuringTool> = {};
         for (const tool of toolsRes.items) {
           if (tool.tool_code) toolMap[tool.tool_code] = tool;
@@ -386,6 +389,20 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
     [items],
   );
   const activeStepId = selectedStepId ?? storedStepId ?? fallbackStepId;
+  const stepsWithItems = useMemo(() => {
+    const ids = new Set(items.map((item) => item.process_step_id).filter((id): id is string => !!id));
+    return workSteps.filter((step) => step.process_step_id && ids.has(step.process_step_id));
+  }, [items, workSteps]);
+  const activeStep = workSteps.find((step) => step.process_step_id === activeStepId);
+  const emptyStepText = activeStepId
+    ? `当前工步${activeStep?.step_code ? ` ${activeStep.step_code} ` : ''}没有检测项` +
+      (stepsWithItems.length > 0
+        ? `；本卡检验项在 ${stepsWithItems
+            .map((step) => step.step_code || step.process_step_name || step.step_name)
+            .filter(Boolean)
+            .join('、')}`
+        : '')
+    : '该工卡暂无检测项';
   const visibleItems = useMemo(
     () =>
       activeStepId
@@ -462,7 +479,7 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
           <Text strong>检测内容（{visibleItems.length} 项）</Text>
         </div>
         {visibleItems.length === 0 ? (
-          <Empty description={activeStepId ? '该工步下没有检测项' : '该工卡暂无检测项'} />
+          <Empty description={emptyStepText} />
         ) : null}
         {groups.map((group, sectionIndex) => {
           const deviceName = TOOL_DEVICE_LABELS[group.toolCode] ?? group.toolCode;
@@ -612,7 +629,7 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
                         </Space>
                       </td>
                       <td style={{ padding: '10px 8px', borderBottom: '1px solid var(--op-border-subtle)', textAlign: 'center' }}>
-                        {isAuto && toolSupported && (
+                        {isAuto && toolSupported ? (
                           toolInUse ? (
                             <Button
                               type="text"
@@ -636,6 +653,8 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
                               />
                             </Tooltip>
                           )
+                        ) : (
+                          <span style={{ color: 'var(--op-text-secondary)' }}>—</span>
                         )}
                       </td>
                     </tr>

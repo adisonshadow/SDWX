@@ -142,7 +142,7 @@ async function main(): Promise<void> {
   let stepResultFixed = 0;
   for (const step of stepsRes.items) {
     if (!step.id) continue;
-    const raw = step.quality_standard; // mapStepInstance 把 inspectionResult 映射到 quality_standard
+    const raw = step.inspection_result; // mapStepInstance 的 inspection_result 来自 StepInstance.inspectionResult
     const normalized = normalizeResult(raw);
     if (!normalized || raw === normalized) continue;
     stepResultFixed += 1;

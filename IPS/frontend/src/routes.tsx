@@ -40,6 +40,7 @@ const BopSchemeEditPage = lazy(() => import('./pages/Craft/Bop/Edit'));
 const TroubleshootBopPage = lazy(() => import('./pages/Craft/Bop/Troubleshoot'));
 const CraftVersionsPage = lazy(() => import('./pages/Craft/Versions'));
 const MeasurementEquipmentPage = lazy(() => import('./pages/MeasurementEquipment'));
+const RepairResourcesPage = lazy(() => import('./pages/RepairResources'));
 const MaterialListPage = lazy(() => import('./pages/Master/Materials/List'));
 const MaterialDetailPage = lazy(() => import('./pages/Master/Materials/Detail'));
 const MaterialTagsPage = lazy(() => import('./pages/Master/MaterialTags'));
@@ -165,6 +166,7 @@ export function AppRoutes() {
         <Route path="/master/material-tags" element={<Suspense fallback={<PageLoading />}><MaterialTagsPage /></Suspense>} />
         <Route path="/master/material-series" element={<Suspense fallback={<PageLoading />}><MaterialSeriesPage /></Suspense>} />
         <Route path="/master/measurement-equipment" element={<Suspense fallback={<PageLoading />}><MeasurementEquipmentPage /></Suspense>} />
+        <Route path="/master/repair-resources" element={<Suspense fallback={<PageLoading />}><RepairResourcesPage /></Suspense>} />
       </Route>
 
       {/* 根路径 → 工作台 */}

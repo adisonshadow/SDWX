@@ -473,8 +473,9 @@
   align-items: center;
   gap: var(--op-gap-sm);
   width: 100%;
+  box-sizing: border-box;
   min-height: var(--op-touch-min);
-  padding: 0 var(--op-gap-base);
+  padding: 8px var(--op-gap-base);
   font-size: var(--op-font-base);
   color: var(--op-text-primary);
   background: var(--op-bg-elevated);
@@ -489,16 +490,27 @@
 }
 
 .op-more-item .anticon {
+  flex: 0 0 auto;
   font-size: var(--op-font-lg);
 }
 
+.op-more-item-label {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .op-more-item-code {
+  flex: 1 1 auto;
+  min-width: 0;
   margin-left: auto;
+  text-align: right;
   color: var(--op-text-secondary);
   font-size: var(--op-font-sm);
   font-weight: 500;
+  line-height: 1.35;
   letter-spacing: 0.02em;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .op-more-item-danger {
@@ -623,6 +635,24 @@
 .op-workcard:focus-visible {
   outline: 2px solid var(--card-accent);
   outline-offset: 3px;
+}
+
+/* 悬停时显示边缘流光：antd BorderBeam 会把流光层插入 .op-workcard 内部 */
+.op-workcard .ant-border-beam {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.op-workcard .ant-border-beam::before {
+  animation-play-state: paused;
+}
+
+.op-workcard:hover .ant-border-beam {
+  opacity: 1;
+}
+
+.op-workcard:hover .ant-border-beam::before {
+  animation-play-state: running;
 }
 
 .op-workcard.unaccepted {

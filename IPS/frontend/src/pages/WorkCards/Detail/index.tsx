@@ -68,6 +68,8 @@ interface WorkCardDetail {
   operationInstance?: Record<string, any> | null;
   workstationName?: string | null;
   steps?: Record<string, any>[];
+  /** 工卡零件：检验抽屉按本卡零件过滤共用标准工步下的检验项 */
+  parts?: Record<string, any>[];
   kitRequirements?: Record<string, any>[];
   outsourcing?: Record<string, any>[];
   outEdges?: Record<string, any>[];
@@ -211,9 +213,23 @@ export default function WorkCardDetail() {
         listInspectionItems({ processStepId: step.processStepId, pageSize: 200 }),
         listInspectionRecords({ stepInstanceId: step.id, pageSize: 200 }),
       ]);
+      // 一个标准工步可能被多个产品/工卡共用，检验项按 partCode 区分产品；
+      // 与 OPWeb 同口径：只保留未填 partCode 的通用项和本卡零件的项（本卡无零件数据时不过滤）
+      const cardPartCodes = new Set(
+        (data.parts ?? [])
+          .map((part) => (typeof part.partCode === 'string' ? part.partCode.trim() : ''))
+          .filter(Boolean),
+      );
       const items = (
         (parseApiListResponse(itemsRes).data || []) as Record<string, any>[]
-      ).sort((a, b) => Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0));
+      )
+        .filter(
+          (item) =>
+            !item.partCode ||
+            cardPartCodes.size === 0 ||
+            cardPartCodes.has(String(item.partCode).trim()),
+        )
+        .sort((a, b) => Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0));
       const records = (parseApiListResponse(recordsRes).data || []) as Record<string, any>[];
       const byItem = new Map<string, Record<string, any>>();
       for (const r of records) {
@@ -289,6 +305,8 @@ export default function WorkCardDetail() {
           .map((s) => s.trim())
           .filter(Boolean);
         const body: Record<string, unknown> = {
+          // OPWeb 按 workCardId 汇总检验记录；IPS 保存时必须带上，避免两端记录互相不可见
+          ...(id ? { workCardId: id } : {}),
           stepInstanceId: activeStep.id,
           inspectionItemId: row.item.id,
           measuredValue: row.measuredValue ?? null,

@@ -473,7 +473,8 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
         "GAUGE",
         "TOOLING",
         "EQUIPMENT",
-        "CONSUMABLE"
+        "CONSUMABLE",
+        "REPAIR_METHOD"
       ]
     },
     "types": {

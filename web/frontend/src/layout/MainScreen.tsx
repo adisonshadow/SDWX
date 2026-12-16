@@ -17,10 +17,10 @@ import StationSelect from '../pages/op/StationSelect';
 import WorkCardList from '../pages/op/WorkCardList';
 import WorkCardDetail from '../pages/op/WorkCardDetail';
 import DeviceRegister from '../pages/op/DeviceRegister';
-import { WORKSTATION_TYPES, type WorkstationType } from '@fmms/shared';
+import { OP_WORKSTATION_TYPES, type WorkstationType } from '@fmms/shared';
 
 function isWorkstationType(value: string | null): value is WorkstationType {
-  return !!value && (WORKSTATION_TYPES as readonly string[]).includes(value);
+  return !!value && (OP_WORKSTATION_TYPES as readonly string[]).includes(value);
 }
 
 export function MainScreen() {
@@ -35,7 +35,9 @@ export function MainScreen() {
   const cardId = cardMatch ? decodeURIComponent(cardMatch[1]) : undefined;
   const typeParam = new URLSearchParams(location.search).get('type');
 
-  const selectedType = config?.selected_station_type ?? ctx.workstationType;
+  // 仅五种工位类型可选；历史配置若停在专机工位（special），按未选择处理并回工位选择页
+  const rawSelectedType = config?.selected_station_type ?? ctx.workstationType;
+  const selectedType = isWorkstationType(rawSelectedType ?? null) ? rawSelectedType : undefined;
   const selectedCode = config?.selected_station_code;
   const stationEntry = selectedType
     ? `/OPWeb/station?type=${encodeURIComponent(selectedType)}`

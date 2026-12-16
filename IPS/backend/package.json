@@ -22,6 +22,7 @@
     "model:sync-ifaces": "tsx src/scripts/sync-service-interfaces.ts",
     "migrate:material-bom": "tsx src/scripts/migrate-material-bom-model.ts",
     "seed:gantt": "tsx src/scripts/seed-gantt.ts",
+    "repair:options:setup": "tsx src/scripts/setup-repair-options.ts",
     "wbs:backfill": "tsx src/scripts/backfill-wbs-hierarchy.ts",
     "org:setup": "tsx src/scripts/setup-org-roles.ts",
     "org:verify": "tsx src/scripts/verify-org-roles.ts",

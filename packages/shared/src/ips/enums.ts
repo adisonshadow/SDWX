@@ -100,6 +100,7 @@ export const ResourceTypeEnum = def('ips:master:ResourceType', '维修资源类�
   ['EQUIPMENT', '设备'],
   ['GAUGE', '量具'],
   ['CONSUMABLE', '辅料耗材'],
+  ['REPAIR_METHOD', '修理方法'],
 ]);
 export type ResourceType = keyof typeof ResourceTypeEnum.values;
 

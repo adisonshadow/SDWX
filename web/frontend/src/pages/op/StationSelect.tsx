@@ -6,7 +6,7 @@ import { Spin, Empty } from 'antd';
 import { useOPHeader } from '../../layout/OPHeaderContext';
 import { fetchWorkstations } from '../../api/opApi';
 import {
-  WORKSTATION_TYPES,
+  OP_WORKSTATION_TYPES,
   WORKSTATION_TYPE_LABELS,
   type WorkstationType,
   type Workstation,
@@ -75,7 +75,7 @@ export default function StationSelect({
     return (
       <div className="op-body">
           <div className="op-card-grid-3">
-            {WORKSTATION_TYPES.map((type) => (
+            {OP_WORKSTATION_TYPES.map((type) => (
               <div
                 key={type}
                 className="op-part-card"

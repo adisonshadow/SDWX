@@ -1871,7 +1871,7 @@ opRouter.get('/workcards/:id', async (req, res) => {
   try {
     const card = await repo.workCardRepo.get(req.params.id);
     if (!card) return fail(res, 404, '工卡不存在', null);
-    const [kitReqRaw, outsourcingRaw, outEdgesRaw, inEdgesRaw, opInstance, steps, workstation] =
+    const [kitReqRaw, outsourcingRaw, outEdgesRaw, inEdgesRaw, opInstance, steps, workstation, parts] =
       await Promise.all([
         repo.kitRequirementRepo.listByCard(req.params.id).then((r) => r.items).catch(() => []),
         repo.outsourcingRepo.listByCard(req.params.id).then((r) => r.items).catch(() => []),
@@ -1889,6 +1889,8 @@ opRouter.get('/workcards/:id', async (req, res) => {
         card.workstationId
           ? repo.workstationRepo.get(card.workstationId).catch(() => null)
           : Promise.resolve(null),
+        // 工卡零件：检验抽屉按本卡零件过滤共用标准工步下的检验项
+        repo.workCardPartRepo.listByCard(req.params.id).then((r) => r.items).catch(() => []),
       ]);
     const kit = await repo.checkKit(req.params.id).catch(() => null);
     let operationLabel: string | null =
@@ -1965,6 +1967,7 @@ opRouter.get('/workcards/:id', async (req, res) => {
         : null,
       workstationName,
       steps,
+      parts,
       kitRequirements,
       outsourcing,
       outEdges,

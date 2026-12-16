@@ -426,8 +426,23 @@ export interface WorkStep {
   process_step_id?: string;
   /** 是否检验点（来自 StepInstance.isInspectionPoint） */
   is_inspection_point?: boolean;
+  /** IPS 工步实例执行状态（PENDING / IN_PROGRESS / DONE / SKIPPED） */
+  step_status?: string;
+  /** IPS 工步实例检验结果（PENDING / PASS / FAIL） */
+  inspection_result?: string;
+  /** IPS 标准工步 ProcessStep.name（如“…—准备”）；旧卡无模板时为空 */
+  process_step_name?: string;
+  /** IPS 标准工步 ProcessStep.inspectionSpec（检验规范） */
+  inspection_spec?: string;
+  /** IPS 标准工步 ProcessStep.isMandatoryInspection */
+  is_mandatory_inspection?: boolean;
+  /** IPS 标准工步 ProcessStep.standardHours（小时） */
+  standard_hours?: string;
+  /** @deprecated 旧 fmms 字段，IPS 工步无对应数据，不再映射 */
   operation_content?: string;
+  /** @deprecated 旧 fmms 字段，不再映射；检验规范请用 inspection_spec */
   quality_standard?: string;
+  /** @deprecated 旧 fmms 字段，IPS 无工步级工具；工具在检验项 measure_tool_code 上 */
   tool_code?: string;
   sort_order?: number;
   remark?: string;

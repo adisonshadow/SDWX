@@ -23,6 +23,18 @@ export const WORKSTATION_TYPE_LABELS: Record<WorkstationType, string> = {
   special: '专机工位',
 };
 
+/**
+ * OPWeb 工位选择入口展示的类型（五类）。
+ * 专机工位（special）仅保留数据/看板兼容，不再作为独立工位类型入口展示。
+ */
+export const OP_WORKSTATION_TYPES = [
+  'sorting',
+  'inspection_small',
+  'inspection_large',
+  'repair',
+  'receive_send',
+] as const satisfies readonly WorkstationType[];
+
 // ---- 工卡状态（对齐 EADAF: pending/in_progress/completed/cancelled）----
 export const WORK_CARD_STATUSES = ['pending', 'in_progress', 'completed', 'cancelled'] as const;
 export type WorkCardStatus = (typeof WORK_CARD_STATUSES)[number];
@@ -131,6 +143,7 @@ export const EADAF_ROUTES = {
   material: `${EADAF_SCOPES.master}/Material`,
   workCard: `${EADAF_SCOPES.production}/WorkCard`,
   workstation: `${EADAF_SCOPES.master}/Workstation`,
+  repairResource: `${EADAF_SCOPES.master}/RepairResource`,
   wbsNode: `${EADAF_SCOPES.wbs}/WbsNode`,
   inspectionItem: `${EADAF_SCOPES.inspection}/InspectionItem`,
   inspectionRecord: `${EADAF_SCOPES.inspection}/InspectionRecord`,

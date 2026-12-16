@@ -5,7 +5,7 @@
  * 点击卡片进入详情。
  */
 import { useEffect, useState, useMemo, useCallback } from 'react';
-import { Spin, Empty, Pagination, Typography } from 'antd';
+import { BorderBeam, Spin, Empty, Pagination, Typography, type BorderBeamGradient } from 'antd';
 import { useOPHeader } from '../../layout/OPHeaderContext';
 import { useLocalConfig } from '../../hooks/useLocalConfig';
 import { useOpWs } from '../../hooks/useOpWs';
@@ -19,6 +19,29 @@ import {
   type WorkCardStatus,
   type WorkstationType,
 } from '@fmms/shared';
+
+/**
+ * 工卡状态对应的边缘流光配色（antd BorderBeam 官方渐变预设）：
+ * 执行中 Aurora / 待执行 Ember / 已完成 Forest。
+ * 已取消等其它状态不显示流光。
+ */
+const WORK_CARD_BEAM_COLORS: Partial<Record<WorkCardStatus, BorderBeamGradient>> = {
+  in_progress: [
+    { color: '#7c3aed', percent: 0 },
+    { color: '#06b6d4', percent: 57 },
+    { color: '#67e8f9', percent: 100 },
+  ],
+  pending: [
+    { color: '#fa541c', percent: 0 },
+    { color: '#ff7875', percent: 46 },
+    { color: '#ffd666', percent: 100 },
+  ],
+  completed: [
+    { color: '#22c55e', percent: 0 },
+    { color: '#a3e635', percent: 54 },
+    { color: '#facc15', percent: 100 },
+  ],
+};
 
 export default function WorkCardList({
   stationType,
@@ -152,7 +175,8 @@ export default function WorkCardList({
 
 function WorkCardCard({ card, onClick }: { card: WorkCard; onClick: () => void }) {
   const status = card.status as WorkCardStatus;
-  return (
+  const beamColor = WORK_CARD_BEAM_COLORS[status];
+  const cardNode = (
     <div
       className={`op-workcard ${
         status === 'in_progress' ? 'processing' : status === 'cancelled' ? 'cancelled' : status
@@ -179,5 +203,18 @@ function WorkCardCard({ card, onClick }: { card: WorkCard; onClick: () => void }
         </div>
       )}
     </div>
+  );
+  if (!beamColor) return cardNode;
+  return (
+    <BorderBeam
+      // 卡片自带 overflow: hidden，流光层不再外扩，贴住卡片边框内侧
+      outset={0}
+      lineWidth={4}
+      size={120}
+      duration={5}
+      color={beamColor}
+    >
+      {cardNode}
+    </BorderBeam>
   );
 }

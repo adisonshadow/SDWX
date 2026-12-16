@@ -20,6 +20,7 @@ import {
   VersionStatusEnum,
   MaterialNodeTypeEnum,
   DagEdgeTypeEnum,
+  ResourceTypeEnum,
   type AdbEnumDef,
 } from '@fmms/shared/ips';
 
@@ -60,6 +61,11 @@ export const WORK_CARD_STATUS_VALUE_ENUM = toValueEnum(WorkCardStatusEnum, {
 
 export const WORKSHOP_ORDER_STATUS_OPTIONS = toOptions(WorkshopOrderStatusEnum);
 export const REPAIR_METHOD_OPTIONS = toOptions(RepairMethodEnum);
+export const RESOURCE_TYPE_OPTIONS = toOptions(ResourceTypeEnum);
+export const RESOURCE_TYPE_VALUE_ENUM = toValueEnum(ResourceTypeEnum);
+export const RESOURCE_TYPE_LABELS: Record<string, string> = Object.fromEntries(
+  RESOURCE_TYPE_OPTIONS.map((o) => [o.value, o.label]),
+);
 export const SCHEDULE_PRIORITY_OPTIONS = toOptions(SchedulePriorityEnum);
 export const SCHEDULE_PRIORITY_VALUE_ENUM = toValueEnum(SchedulePriorityEnum, {
   ROUTINE: 'Default',

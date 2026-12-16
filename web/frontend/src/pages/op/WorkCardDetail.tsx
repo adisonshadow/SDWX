@@ -4,7 +4,7 @@
  * 工卡信息（Descriptions / 工步 / 进度）在上方；下方「次屏区域」在副屏未开启时
  * 内嵌对应工位类型的作业看板（分拣/故检/修理/收发）。副屏开启时该区域隐藏（由独立副屏承载）。
  */
-import { useEffect, useRef, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { Spin, Empty, Tag, App, Descriptions, Progress, Modal } from 'antd';
 import { CheckCircleOutlined, CarOutlined } from '@ant-design/icons';
 import { useOPHeader } from '../../layout/OPHeaderContext';
@@ -25,6 +25,19 @@ import {
   type ProcessResource,
   WORK_CARD_STATUS_LABELS,
 } from '@fmms/shared';
+
+/** IPS 工步实例状态 / 检验结果枚举标签（对齐 IPS 管理端） */
+const STEP_STATUS_LABELS: Record<string, string> = {
+  PENDING: '未执行',
+  IN_PROGRESS: '执行中',
+  DONE: '已完成',
+  SKIPPED: '已跳过',
+};
+const INSPECTION_RESULT_LABELS: Record<string, string> = {
+  PENDING: '待检',
+  PASS: '合格',
+  FAIL: '不合格',
+};
 
 /** 兼容 EADAF 返回的 array / record，以及 camelCase / snake_case 字段 */
 function normalizeProcessResources(raw: unknown): ProcessResource[] {
@@ -67,13 +80,13 @@ export default function WorkCardDetail({
   const [workSteps, setWorkSteps] = useState<WorkStep[]>([]);
   const [wbsNode, setWbsNode] = useState<WbsNode | null>(null);
   const [repairScheme, setRepairScheme] = useState<RepairSchemeInfo | null>(null);
+  /** IPS 工序实例（名称/编码），优先于 WBS 上的历史字段 */
+  const [operationInfo, setOperationInfo] = useState<{ code?: string; name?: string }>({});
   const [loading, setLoading] = useState(false);
   const [agvOpen, setAgvOpen] = useState(false);
   const [videoRes, setVideoRes] = useState<ProcessResource | null>(null);
   /** 工步分页（超过 1 个时，一页只显示一个） */
   const [stepPage, setStepPage] = useState(0);
-  /** 每张工卡首次加载时自动定位到「含检验项的检验点工步」；之后刷新（接受/提交）不再重置 */
-  const positionedCardRef = useRef<string | null>(null);
 
   const load = () => {
     setLoading(true);
@@ -84,23 +97,14 @@ export default function WorkCardDetail({
         setWorkSteps(steps);
         setWbsNode(data.wbs_node ?? null);
         setRepairScheme(data.repair_scheme ?? null);
-        if (positionedCardRef.current !== cardId) {
-          const sorted = [...steps].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
-          const items = data.inspection_items ?? [];
-          let idx = sorted.findIndex(
-            (s) => s.is_inspection_point && items.some((it) => it.process_step_id === s.process_step_id),
-          );
-          if (idx < 0) idx = sorted.findIndex((s) => s.is_inspection_point);
-          setStepPage(idx > 0 ? idx : 0);
-          positionedCardRef.current = cardId;
-        }
+        setOperationInfo({ code: data.operation_code, name: data.operation_name });
       })
       .catch((e) => message.error(`加载失败: ${e.message}`))
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
-    positionedCardRef.current = null;
+    // 进入工卡默认显示第一个工步；接受/提交后的刷新不重置当前工步
     setStepPage(0);
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -215,8 +219,12 @@ export default function WorkCardDetail({
                 </Descriptions.Item>
                 <Descriptions.Item label="修理方式">{repairScheme?.repair_method_label || '-'}</Descriptions.Item>
                 <Descriptions.Item label="装备型号">{repairScheme?.product_model || '-'}</Descriptions.Item>
-                <Descriptions.Item label="工序">{wbsNode?.process_name ?? wbsNode?.wbs_name ?? '-'}</Descriptions.Item>
-                <Descriptions.Item label="工序编码">{wbsNode?.process_code ?? '-'}</Descriptions.Item>
+                <Descriptions.Item label="工序">
+                  {operationInfo.name || wbsNode?.process_name || wbsNode?.wbs_name || '-'}
+                </Descriptions.Item>
+                <Descriptions.Item label="工序编码">
+                  {operationInfo.code || wbsNode?.process_code || '-'}
+                </Descriptions.Item>
                 <Descriptions.Item label="预计工时">
                   {wbsNode?.estimated_minutes != null ? `${wbsNode.estimated_minutes} 分钟` : '-'}
                 </Descriptions.Item>
@@ -292,18 +300,48 @@ export default function WorkCardDetail({
                   size="small"
                   title={
                     <span style={{ fontSize: 14 }}>
-                      {stepPage + 1}. {currentStep.step_name ?? currentStep.step_code ?? '-'}
+                      {stepPage + 1}.{' '}
+                      {currentStep.process_step_name ?? currentStep.step_name ?? currentStep.step_code ?? '-'}
                     </span>
                   }
                 >
                   <Descriptions.Item label="工步编码">{currentStep.step_code ?? '-'}</Descriptions.Item>
-                  <Descriptions.Item label="使用工具">{currentStep.tool_code ?? '-'}</Descriptions.Item>
-                  <Descriptions.Item label="质量标准">{currentStep.quality_standard ?? '-'}</Descriptions.Item>
-                  {currentStep.operation_content && (
-                    <Descriptions.Item label="操作内容" span={3}>
-                      {currentStep.operation_content}
-                    </Descriptions.Item>
-                  )}
+                  <Descriptions.Item label="检验点">
+                    {currentStep.is_inspection_point
+                      ? currentStep.is_mandatory_inspection
+                        ? '是（强制）'
+                        : '是'
+                      : '否'}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="标准工时">
+                    {currentStep.standard_hours ? `${currentStep.standard_hours} 小时` : '-'}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="检验规范" span={3}>
+                    {currentStep.inspection_spec || '-'}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="执行状态">
+                    {currentStep.step_status
+                      ? STEP_STATUS_LABELS[currentStep.step_status] ?? currentStep.step_status
+                      : '-'}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="检验结果">
+                    {currentStep.inspection_result ? (
+                      <Tag
+                        color={
+                          currentStep.inspection_result === 'PASS'
+                            ? 'green'
+                            : currentStep.inspection_result === 'FAIL'
+                              ? 'red'
+                              : 'default'
+                        }
+                      >
+                        {INSPECTION_RESULT_LABELS[currentStep.inspection_result] ??
+                          currentStep.inspection_result}
+                      </Tag>
+                    ) : (
+                      '-'
+                    )}
+                  </Descriptions.Item>
                   {currentStep.remark && (
                     <Descriptions.Item label="备注" span={3}>{currentStep.remark}</Descriptions.Item>
                   )}
