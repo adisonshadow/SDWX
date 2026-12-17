@@ -10,7 +10,15 @@
  * - 出库/移库按「批次（来源工卡零件 + 条码）」操作，支持扫码/关键字定位；
  * - 立库交接生成 AGV 任务并把交接单号写进流水。
  */
-import { useCallback, useEffect, useMemo, useState, type Key, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type Key,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react';
 import {
   Alert,
   App,
@@ -25,7 +33,6 @@ import {
   Steps,
   Switch,
   Table,
-  Tabs,
   Tag,
   Typography,
 } from 'antd';
@@ -38,6 +45,7 @@ import {
   fetchInventoryTransactions,
   fetchReceiveOverview,
   handoverToWarehouse,
+  recordReinspection,
   type InventoryTxDTO,
   type PartRxDTO,
   type ReceiveOverview,
@@ -49,6 +57,15 @@ const { Paragraph, Text } = Typography;
 const { TextArea } = Input;
 
 type BizType = 'warehouse' | 'outsource' | 'staging' | 'scrap';
+
+type ReceiveBoardTab = 'job' | 'stock' | 'outsource' | 'warehouse';
+
+const RECEIVE_BOARD_TABS: Array<{ key: ReceiveBoardTab; label: string }> = [
+  { key: 'job', label: '工卡作业' },
+  { key: 'stock', label: '线边库' },
+  { key: 'outsource', label: '委外收发' },
+  { key: 'warehouse', label: '立库交接' },
+];
 
 const BIZ_LABELS: Record<BizType, string> = {
   warehouse: '合格入立库',
@@ -110,16 +127,18 @@ const BIZ_IN_ACTION: Partial<Record<BizType, RxActionCode>> = {
 };
 
 const OUT_OPTIONS: Record<string, Array<{ value: RxActionCode; label: string }>> = {
-  staging: [
-    { value: 'LINE_ISSUE', label: '串件出库（需审批）' },
-    { value: 'WAREHOUSE_IN', label: '立库交接' },
-  ],
-  outsource_cache: [
-    { value: 'OUTSOURCE_SHIP', label: '委外发运' },
-    { value: 'WAREHOUSE_IN', label: '立库交接' },
-  ],
+  staging: [{ value: 'LINE_ISSUE', label: '串件出库（需审批）' }],
+  outsource_cache: [{ value: 'OUTSOURCE_SHIP', label: '委外发运' }],
   scrap: [{ value: 'SCRAP_OUT', label: '报废出库' }],
 };
+
+/** 当前零件可执行的出库动作：未审批的串件不显示；立库交接统一走「立库交接」页签（生成 AGV 任务与交接单号） */
+function outOptionsFor(part: Pick<PartRxDTO, 'stock_type' | 'last_action'>): Array<{ value: RxActionCode; label: string }> {
+  const zone = part.stock_type ?? 'staging';
+  return (OUT_OPTIONS[zone] ?? []).filter(
+    (o) => o.value !== 'LINE_ISSUE' || part.last_action === 'LINE_ISSUE_APPROVE',
+  );
+}
 
 const OUTSOURCE_STATUS_LABELS: Record<string, string> = {
   ISSUED: '已发出',
@@ -167,8 +186,9 @@ function statusTag(part: PartRxDTO): ReactNode {
   return <Tag color={color}>{label}</Tag>;
 }
 
-function canApplyIn(part: PartRxDTO, action: RxActionCode): boolean {
-  return !part.in_stock && BIZ_IN_ACTION[part.business_type] === action;
+/** 尚处于“待收发”的零件才允许入库：已出库/发运/报废出库/入立库的零件不能直接重新入库 */
+function canInboundState(part: PartRxDTO): boolean {
+  return !part.in_stock && (part.logistics_status ?? 'PENDING') === 'PENDING';
 }
 
 interface BatchOptions {
@@ -187,6 +207,33 @@ export default function ReceiveBoard({ cardId }: { cardId: string }) {
   const [busy, setBusy] = useState(false);
   const [txScope, setTxScope] = useState<'card' | 'all'>('card');
   const [allTx, setAllTx] = useState<InventoryTxDTO[] | null>(null);
+  const [activeTab, setActiveTab] = useState<ReceiveBoardTab>('job');
+  const [visitedTabs, setVisitedTabs] = useState<Set<ReceiveBoardTab>>(() => new Set<ReceiveBoardTab>(['job']));
+
+  const openTab = (key: ReceiveBoardTab) => {
+    setActiveTab(key);
+    setVisitedTabs((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
+
+  const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % RECEIVE_BOARD_TABS.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + RECEIVE_BOARD_TABS.length) % RECEIVE_BOARD_TABS.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = RECEIVE_BOARD_TABS.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextKey = RECEIVE_BOARD_TABS[nextIndex].key;
+    openTab(nextKey);
+    window.requestAnimationFrame(() => {
+      document.getElementById(`op-receive-tab-${nextKey}`)?.focus();
+    });
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -217,7 +264,7 @@ export default function ReceiveBoard({ cardId }: { cardId: string }) {
     return () => {
       alive = false;
     };
-  }, [txScope, message]);
+  }, [txScope, message, overview]);
 
   const parts = useMemo(() => overview?.parts ?? [], [overview]);
 
@@ -287,6 +334,7 @@ export default function ReceiveBoard({ cardId }: { cardId: string }) {
       quantity?: number;
       stockType?: string;
       targetStockType?: string;
+      stockItemId?: string;
       note?: string;
       force?: boolean;
     }) => {
@@ -301,6 +349,7 @@ export default function ReceiveBoard({ cardId }: { cardId: string }) {
           quantity: body.quantity,
           stock_type: body.stockType,
           target_stock_type: body.targetStockType,
+          stock_item_id: body.stockItemId,
           note: body.note,
           force: body.force,
         });
@@ -315,7 +364,7 @@ export default function ReceiveBoard({ cardId }: { cardId: string }) {
 
   /** 立库交接（批量 + AGV 任务） */
   const runHandover = useCallback(
-    async (partIds: string[], note?: string, force?: boolean) => {
+    async (partIds: string[], note?: string) => {
       setBusy(true);
       try {
         const res = await handoverToWarehouse({
@@ -323,7 +372,6 @@ export default function ReceiveBoard({ cardId }: { cardId: string }) {
           part_ids: partIds,
           station_code: config?.selected_station_code,
           note,
-          force,
         });
         message.success(`已登记 ${partIds.length} 件入立库，转运任务 ${res.task.taskNo}`);
         await load();
@@ -332,6 +380,26 @@ export default function ReceiveBoard({ cardId }: { cardId: string }) {
       }
     },
     [cardId, config?.selected_station_code, load, message],
+  );
+
+  /** 委外复检记录（PASS/FAIL）；登记后概览会刷新，复检合格接收再按最新记录校验 */
+  const runReinspection = useCallback(
+    async (partId: string, body: { result: 'PASS' | 'FAIL'; remark?: string }) => {
+      setBusy(true);
+      try {
+        await recordReinspection({
+          card_id: cardId,
+          part_id: partId,
+          result: body.result,
+          remark: body.remark,
+        });
+        message.success('复检记录已登记');
+        await load();
+      } finally {
+        setBusy(false);
+      }
+    },
+    [cardId, load, message],
   );
 
   const txRows = txScope === 'all' ? allTx : overview?.transactions ?? null;
@@ -348,25 +416,40 @@ export default function ReceiveBoard({ cardId }: { cardId: string }) {
             description="EADAF 里没有线边库（LineStock）记录，请先执行种子数据或基础数据初始化。"
           />
         ) : null}
-        <Tabs
-          size="large"
-          items={[
-            {
-              key: 'job',
-              label: '工卡作业',
-              children: (
-                <JobTab
-                  parts={parts}
-                  busy={busy}
-                  loading={loading}
-                  onBatch={runBatch}
-                />
-              ),
-            },
-            {
-              key: 'stock',
-              label: '线边库',
-              children: (
+        <div className="op-board-tabs" role="tablist" aria-label="收发作业">
+          {RECEIVE_BOARD_TABS.map((tab, index) => {
+            const selected = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                id={`op-receive-tab-${tab.key}`}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                aria-controls={`op-receive-panel-${tab.key}`}
+                tabIndex={selected ? 0 : -1}
+                className={`op-board-tab${selected ? ' is-active' : ''}`}
+                onClick={() => openTab(tab.key)}
+                onKeyDown={(event) => handleTabKeyDown(event, index)}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+        {RECEIVE_BOARD_TABS.map((tab) =>
+          visitedTabs.has(tab.key) ? (
+            <div
+              key={tab.key}
+              id={`op-receive-panel-${tab.key}`}
+              role="tabpanel"
+              aria-labelledby={`op-receive-tab-${tab.key}`}
+              hidden={activeTab !== tab.key}
+            >
+              {tab.key === 'job' ? (
+                <JobTab parts={parts} busy={busy} loading={loading} onBatch={runBatch} />
+              ) : null}
+              {tab.key === 'stock' ? (
                 <StockTab
                   overview={overview}
                   busy={busy}
@@ -376,27 +459,22 @@ export default function ReceiveBoard({ cardId }: { cardId: string }) {
                   transactions={txRows}
                   onOne={runOne}
                 />
-              ),
-            },
-            {
-              key: 'outsource',
-              label: '委外收发',
-              children: <OutsourceTab parts={parts} overview={overview} busy={busy} onBatch={runBatch} />,
-            },
-            {
-              key: 'warehouse',
-              label: '立库交接',
-              children: (
-                <WarehouseTab
+              ) : null}
+              {tab.key === 'outsource' ? (
+                <OutsourceTab
                   parts={parts}
                   overview={overview}
                   busy={busy}
-                  onHandover={runHandover}
+                  onBatch={runBatch}
+                  onReinspect={runReinspection}
                 />
-              ),
-            },
-          ]}
-        />
+              ) : null}
+              {tab.key === 'warehouse' ? (
+                <WarehouseTab parts={parts} overview={overview} busy={busy} onHandover={runHandover} />
+              ) : null}
+            </div>
+          ) : null,
+        )}
       </div>
       {agvModal}
     </>
@@ -464,7 +542,7 @@ function JobTab({
       render: (_, row) => (
         <Space size={4} wrap>
           {statusTag(row)}
-          {row.last_time ? <Text type="secondary" style={{ fontSize: 12 }}>{fmtTime(row.last_time)}</Text> : null}
+          {row.last_time ? <Text type="secondary" style={{ fontSize: 'var(--op-font-2xs)' }}>{fmtTime(row.last_time)}</Text> : null}
         </Space>
       ),
     },
@@ -481,8 +559,8 @@ function JobTab({
     onChange: setSelected,
   };
 
-  const rowsToRun = force ? selectedRows : selectedRows.filter((r) => canApplyIn(r, action as RxActionCode));
-  const blocked = selectedRows.filter((r) => !canApplyIn(r, action as RxActionCode));
+  const rowsToRun = selectedRows.filter((r) => canInboundState(r) && (force || BIZ_IN_ACTION[r.business_type] === action));
+  const blocked = selectedRows.filter((r) => !rowsToRun.includes(r));
 
   return (
     <>
@@ -523,8 +601,12 @@ function JobTab({
         width={620}
         onOk={async () => {
           if (!action) return;
+          if (force && !note.trim()) {
+            message.warning('强制操作必须填写原因');
+            return;
+          }
           if (rowsToRun.length === 0) {
-            message.warning('所选零件与该动作不匹配或已在库；如确需执行，请打开“强制”并填写原因');
+            message.warning('所选零件均不可执行（已在库/已出库）或处置类型不匹配；仅处置类型不匹配时可打开“强制”执行');
             return;
           }
           const failures = await onBatch(rowsToRun, action, { note, force });
@@ -537,29 +619,35 @@ function JobTab({
         </Paragraph>
         <div style={{ maxHeight: 200, overflow: 'auto', marginBottom: 12 }}>
           {selectedRows.map((row) => {
-            const ok = action ? canApplyIn(row, action) : false;
+            const stateOk = canInboundState(row);
+            const bizOk = action ? BIZ_IN_ACTION[row.business_type] === action : false;
+            const tagText = stateOk ? (bizOk ? '可执行' : '需强制') : '不可执行';
             return (
               <div key={keyOf(row)} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
-                <Tag color={ok ? 'success' : 'default'}>{ok ? '可执行' : '需强制'}</Tag>
+                <Tag color={bizOk && stateOk ? 'success' : 'default'}>{tagText}</Tag>
                 <span>
                   {row.part_name}（{row.part_code}）×{row.quantity}
                 </span>
                 <Text type="secondary">
                   {row.in_stock
                     ? `已在${stockLabel(row.stock_type)}`
-                    : `处置：${BIZ_LABELS[row.business_type]}`}
+                    : !stateOk
+                      ? `状态：${STATUS_LABELS[row.logistics_status ?? 'PENDING'] ?? row.logistics_status ?? '待收发'}`
+                      : `处置：${BIZ_LABELS[row.business_type]}`}
                 </Text>
               </div>
             );
           })}
           {blocked.length > 0 ? (
-            <Text type="warning">有 {blocked.length} 件与该动作不匹配，默认跳过；如需全部执行请打开“强制”。</Text>
+            <Text type="warning">
+              有 {blocked.length} 件不可执行或处置类型不匹配；处置类型不匹配的可打开“强制”执行，已入库/已出库的不能强制。
+            </Text>
           ) : null}
         </div>
         <Space direction="vertical" size={8} style={{ width: '100%' }}>
           <Space>
             <Switch checked={force} onChange={setForce} disabled={busy} />
-            <Text>强制（忽略处置类型/状态限制，必须填写原因）</Text>
+            <Text>强制（仅忽略处置类型限制，必须填写原因）</Text>
           </Space>
           <TextArea
             rows={2}
@@ -599,6 +687,7 @@ function StockTab({
     quantity?: number;
     stockType?: string;
     targetStockType?: string;
+    stockItemId?: string;
     note?: string;
     force?: boolean;
   }) => Promise<void>;
@@ -630,15 +719,16 @@ function StockTab({
   const openOut = (part: PartRxDTO) => {
     const zone = part.stock_type ?? 'staging';
     // C6：串件出库必须先有「审批通过」记录，否则不给出库选项
-    const options = (OUT_OPTIONS[zone] ?? []).filter(
-      (o) => o.value !== 'LINE_ISSUE' || part.last_action === 'LINE_ISSUE_APPROVE',
-    );
-    const lot = items.find((i) => i.source_part_id === part.id);
-    setQuantity(1);
+    const options = outOptionsFor(part);
+    if (options.length === 0) {
+      message.warning('该零件当前没有可执行的出库动作（串件出库需先审批）');
+      return;
+    }
+    const lot = items.find((i) => i.source_part_id === part.id && i.stock_type === zone);
     setNote('');
     setOutState({
       mode: 'part',
-      action: options[0]?.value ?? 'LINE_ISSUE',
+      action: options[0].value,
       stockType: zone,
       part,
       max: Math.min(part.quantity, lot?.quantity ?? part.quantity),
@@ -702,7 +792,6 @@ function StockTab({
       .filter((i) => i.stock_type === stockType && i.quantity > 0)
       .filter((i) => match([i.part_code, i.part_name, i.barcode, i.source_card_id]));
     const totalQty = zoneItems.reduce((n, i) => n + i.quantity, 0);
-    const options = OUT_OPTIONS[stockType] ?? [];
 
     return (
       <Card
@@ -735,37 +824,40 @@ function StockTab({
               title: '操作',
               key: 'op',
               width: 160,
-              render: (_, row) => (
-                <Space>
-                  <Button size="small" disabled={busy || options.length === 0} onClick={() => openOut(row)}>
-                    出库
-                  </Button>
-                  <Button
-                    size="small"
-                    disabled={busy}
-                    onClick={() => {
-                      setQuantity(1);
-                      setNote('');
-                      setTargetType(undefined);
-                      setTransferState({
-                        part: row,
-                        from: stockType,
-                        max: Math.min(
-                          row.quantity,
-                          items.find((i) => i.source_part_id === row.id)?.quantity ?? row.quantity,
-                        ),
-                      });
-                    }}
-                  >
-                    移库
-                  </Button>
-                </Space>
-              ),
+              render: (_, row) => {
+                const rowOptions = outOptionsFor(row);
+                return (
+                  <Space>
+                    <Button size="small" disabled={busy || rowOptions.length === 0} onClick={() => openOut(row)}>
+                      出库
+                    </Button>
+                    <Button
+                      size="small"
+                      disabled={busy}
+                      onClick={() => {
+                        setNote('');
+                        setTargetType(undefined);
+                        setTransferState({
+                          part: row,
+                          from: stockType,
+                          max: Math.min(
+                            row.quantity,
+                            items.find((i) => i.source_part_id === row.id && i.stock_type === stockType)?.quantity ??
+                              row.quantity,
+                          ),
+                        });
+                      }}
+                    >
+                      移库
+                    </Button>
+                  </Space>
+                );
+              },
             },
           ]}
         />
         <div style={{ marginTop: 8 }}>
-          <Text type="secondary" style={{ fontSize: 12 }}>
+          <Text type="secondary" style={{ fontSize: 'var(--op-font-2xs)' }}>
             库内全部批次（含其它工卡/历史库存）
           </Text>
           <Table<StockItemDTO>
@@ -824,7 +916,7 @@ function StockTab({
             >
               盘盈/修正入库
             </Button>
-            <Text type="secondary" style={{ fontSize: 12 }}>
+            <Text type="secondary" style={{ fontSize: 'var(--op-font-2xs)' }}>
               修正类动作必须填写原因，用于盘点和账实调整
             </Text>
           </Space>
@@ -865,7 +957,7 @@ function StockTab({
         title="串件审批（本卡零件）"
         style={{ marginBottom: 16, background: 'var(--op-bg-elevated)' }}
         extra={
-          <Text type="secondary" style={{ fontSize: 12 }}>
+          <Text type="secondary" style={{ fontSize: 'var(--op-font-2xs)' }}>
             串件出库需先申请并由有审批权限的人通过；发起与审批是两个 EADAF 权限（line_issue:request / line_issue:approve）
           </Text>
         }
@@ -874,7 +966,7 @@ function StockTab({
           rowKey={(r) => keyOf(r)}
           size="small"
           pagination={false}
-          dataSource={parts.filter((p) => p.stock_type === 'staging')}
+          dataSource={parts.filter((p) => p.business_type === 'staging' && p.stock_type === 'staging')}
           locale={{ emptyText: <Empty description="本卡暂存库没有零件" image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
           columns={[
             { title: '零件编号', dataIndex: 'part_code', ellipsis: true },
@@ -971,7 +1063,7 @@ function StockTab({
         destroyOnHidden
         onOk={async () => {
           if (!outState) return;
-          if (quantity <= 0) {
+          if (outState.mode === 'legacy' && quantity <= 0) {
             message.warning('数量必须大于 0');
             return;
           }
@@ -980,7 +1072,6 @@ function StockTab({
               await onOne({
                 partId: outState.part.id,
                 action: outState.action,
-                quantity,
                 note,
               });
               setOutState(null);
@@ -996,6 +1087,7 @@ function StockTab({
               action: outState.action,
               quantity,
               stockType: outState.stockType,
+              stockItemId: outState.item?.id,
               note,
             });
             setOutState(null);
@@ -1015,12 +1107,12 @@ function StockTab({
                 value={outState.action}
                 style={{ minWidth: 220 }}
                 onChange={(v: RxActionCode) => setOutState({ ...outState, action: v })}
-                options={OUT_OPTIONS[outState.stockType] ?? []}
+                options={outOptionsFor(outState.part)}
               />
             </Space>
             <Space>
               <Text>数量</Text>
-              <InputNumber min={1} max={outState.max} value={quantity} onChange={(v) => setQuantity(Number(v ?? 1))} />
+              <Text strong>{outState.part.quantity}（按整件登记）</Text>
             </Space>
             <TextArea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="备注（可选）" />
           </Space>
@@ -1062,7 +1154,6 @@ function StockTab({
             await onOne({
               partId: transferState.part.id,
               action: 'TRANSFER',
-              quantity,
               targetStockType: targetType,
               note,
             });
@@ -1090,7 +1181,7 @@ function StockTab({
           </Space>
           <Space>
             <Text>数量</Text>
-            <InputNumber min={1} max={transferState?.max ?? 1} value={quantity} onChange={(v) => setQuantity(Number(v ?? 1))} />
+            <Text strong>{transferState?.part.quantity ?? 0}（按整件登记）</Text>
           </Space>
           <TextArea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="备注（可选）" />
         </Space>
@@ -1157,9 +1248,18 @@ function StockTab({
 
 /* ========== Tab 3 委外收发 ========== */
 
-type OutsourcePhase = 'not_cached' | 'pending_ship' | 'shipped' | 'returned';
+type OutsourcePhase = 'not_cached' | 'pending_ship' | 'shipped' | 'returned' | 'done';
+type ReinspectionRecordDTO = ReceiveOverview['reinspection_records'][number];
+
+const OUTSOURCE_ACTION_PHASE: Partial<Record<RxActionCode, OutsourcePhase>> = {
+  OUTSOURCE_CACHE_IN: 'not_cached',
+  OUTSOURCE_SHIP: 'pending_ship',
+  OUTSOURCE_RETURN: 'shipped',
+  OUTSOURCE_ACCEPT: 'returned',
+};
 
 function outsourcePhase(part: PartRxDTO): OutsourcePhase {
+  if (part.last_action === 'OUTSOURCE_ACCEPT') return 'done';
   if (part.last_action === 'OUTSOURCE_RETURN') return 'returned';
   if (part.last_action === 'OUTSOURCE_SHIP') return 'shipped';
   if (part.in_stock && part.stock_type === 'outsource_cache') return 'pending_ship';
@@ -1171,20 +1271,42 @@ function OutsourceTab({
   overview,
   busy,
   onBatch,
+  onReinspect,
 }: {
   parts: PartRxDTO[];
   overview: ReceiveOverview | null;
   busy: boolean;
   onBatch: (rows: PartRxDTO[], action: RxActionCode, opts?: BatchOptions) => Promise<string[]>;
+  onReinspect: (partId: string, body: { result: 'PASS' | 'FAIL'; remark?: string }) => Promise<void>;
 }) {
   const { message } = App.useApp();
   const [selected, setSelected] = useState<Key[]>([]);
   const [action, setAction] = useState<RxActionCode | null>(null);
   const [note, setNote] = useState('');
-  const [force, setForce] = useState(false);
+  const [reinspectTarget, setReinspectTarget] = useState<PartRxDTO | null>(null);
+  const [reinspectResult, setReinspectResult] = useState<'PASS' | 'FAIL' | undefined>();
+  const [reinspectNote, setReinspectNote] = useState('');
 
   const osParts = parts.filter((p) => p.business_type === 'outsource' || (p.last_action ?? '').startsWith('OUTSOURCE'));
   const selectedRows = osParts.filter((p) => selected.includes(keyOf(p)));
+
+  /** 当前返回批次的最新复检记录：只看本零件在上一次动作之后登记的记录，避免串到上一轮委外 */
+  const latestReinspectionOf = (part: PartRxDTO): ReinspectionRecordDTO | undefined => {
+    const cutoff = part.last_time ?? '';
+    return (overview?.reinspection_records ?? [])
+      .filter(
+        (r) =>
+          r.work_card_part_id === part.id &&
+          (!cutoff || (r.inspected_at ?? '') >= cutoff),
+      )
+      .sort((a, b) => (b.inspected_at ?? '').localeCompare(a.inspected_at ?? ''))[0];
+  };
+
+  const openReinspect = (part: PartRxDTO) => {
+    setReinspectTarget(part);
+    setReinspectResult(undefined);
+    setReinspectNote('');
+  };
 
   const groups: Array<{ phase: OutsourcePhase; title: string; action?: RxActionCode; hint: string }> = [
     { phase: 'not_cached', title: '未入待委外缓存', action: 'OUTSOURCE_CACHE_IN', hint: '先把件记入待委外缓存' },
@@ -1194,26 +1316,20 @@ function OutsourceTab({
   ];
 
   const open = (next: RxActionCode) => {
-    const phase: OutsourcePhase =
-      next === 'OUTSOURCE_CACHE_IN'
-        ? 'not_cached'
-        : next === 'OUTSOURCE_SHIP'
-          ? 'pending_ship'
-          : next === 'OUTSOURCE_RETURN'
-            ? 'shipped'
-            : 'returned';
-    const rows = selectedRows.filter((r) => outsourcePhase(r) === phase);
+    const phase = OUTSOURCE_ACTION_PHASE[next];
+    const rows = selectedRows.filter((r) => phase && outsourcePhase(r) === phase);
     if (rows.length === 0) {
       message.warning('请勾选与动作阶段匹配的零件');
       return;
     }
     setNote('');
-    setForce(false);
     setAction(next);
   };
 
   const orders = overview?.outsource_orders ?? [];
   const partsWithoutOrder = osParts.filter((p) => !orders.some((o) => o.part_code === p.part_code));
+  const actionPhase = action ? OUTSOURCE_ACTION_PHASE[action] : undefined;
+  const rowsForAction = actionPhase ? selectedRows.filter((r) => outsourcePhase(r) === actionPhase) : [];
 
   return (
     <>
@@ -1250,7 +1366,7 @@ function OutsourceTab({
             key={phase}
             size="small"
             title={`${title}（${rows.length}）`}
-            extra={<Text type="secondary" style={{ fontSize: 12 }}>{hint}</Text>}
+            extra={<Text type="secondary" style={{ fontSize: 'var(--op-font-2xs)' }}>{hint}</Text>}
             style={{ marginBottom: 12, background: 'var(--op-bg-elevated)' }}
           >
             <Table<PartRxDTO>
@@ -1262,7 +1378,6 @@ function OutsourceTab({
               rowSelection={{
                 selectedRowKeys: selected,
                 onChange: setSelected,
-                getCheckboxProps: () => ({ disabled: phase === 'returned' }),
               }}
               columns={[
                 { title: '零件编号', dataIndex: 'part_code' },
@@ -1276,10 +1391,38 @@ function OutsourceTab({
                   render: (_, row) => (
                     <Space size={4}>
                       <Tag>{row.last_label ?? '—'}</Tag>
-                      <Text type="secondary" style={{ fontSize: 12 }}>{fmtTime(row.last_time)}</Text>
+                      <Text type="secondary" style={{ fontSize: 'var(--op-font-2xs)' }}>{fmtTime(row.last_time)}</Text>
                     </Space>
                   ),
                 },
+                ...(phase === 'returned'
+                  ? [
+                      {
+                        title: '复检结果',
+                        key: 'reinspection',
+                        width: 100,
+                        render: (_: unknown, row: PartRxDTO) => {
+                          const rec = latestReinspectionOf(row);
+                          if (!rec) return <Tag>待登记</Tag>;
+                          return rec.result === 'PASS' ? (
+                            <Tag color="success">合格</Tag>
+                          ) : (
+                            <Tag color="error">不合格</Tag>
+                          );
+                        },
+                      },
+                      {
+                        title: '操作',
+                        key: 'reinspectOp',
+                        width: 100,
+                        render: (_: unknown, row: PartRxDTO) => (
+                          <Button size="small" type="link" disabled={busy} onClick={() => openReinspect(row)}>
+                            登记复检
+                          </Button>
+                        ),
+                      },
+                    ]
+                  : []),
               ]}
             />
           </Card>
@@ -1320,28 +1463,105 @@ function OutsourceTab({
         width={560}
         onOk={async () => {
           if (!action) return;
-          const failures = await onBatch(selectedRows, action, { note, force });
+          const rows = selectedRows.filter((r) => outsourcePhase(r) === OUTSOURCE_ACTION_PHASE[action]);
+          if (rows.length === 0) {
+            message.warning('请勾选与动作阶段匹配的零件');
+            return;
+          }
+          if (action === 'OUTSOURCE_ACCEPT') {
+            const missing = rows.filter((r) => latestReinspectionOf(r)?.result !== 'PASS');
+            if (missing.length > 0) {
+              message.warning(
+                `请先在“已返回待复检”行登记复检合格记录：${missing
+                  .map((r) => r.part_name || r.part_code)
+                  .join('、')}`,
+              );
+              return;
+            }
+          }
+          const failures = await onBatch(rows, action, { note });
           if (failures.length === 0) setSelected([]);
           setAction(null);
         }}
       >
         <Paragraph type="secondary">
-          委外发运/返回会更新零件收发状态并写库存流水；委外单状态请以委外单表为准（本轮不改委外单）。
+          入缓存、发运、返回验收、复检合格接收会更新零件收发状态并写库存流水，同时回写委外单状态（委外中 / 已返回 / 已接受）。复检合格接收前，须先在“已返回待复检”行点击「登记复检」并得到合格记录。
         </Paragraph>
         <Space direction="vertical" size={8} style={{ width: '100%' }}>
-          <Text strong>已选：</Text>
+          <Text strong>将处理：</Text>
           <div style={{ maxHeight: 160, overflow: 'auto' }}>
-            {selectedRows.map((p) => (
+            {rowsForAction.map((p) => (
               <div key={keyOf(p)}>
                 {p.part_name}（{p.part_code}）×{p.quantity} · {p.last_label ?? '未登记'}
               </div>
             ))}
           </div>
+          <TextArea
+            rows={2}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder={action === 'OUTSOURCE_ACCEPT' ? '接收备注（可选）' : '交接备注（可选）'}
+          />
+        </Space>
+      </Modal>
+
+      <Modal
+        title="登记复检结果"
+        open={!!reinspectTarget}
+        onCancel={() => setReinspectTarget(null)}
+        okText="提交复检记录"
+        confirmLoading={busy}
+        destroyOnHidden
+        width={520}
+        onOk={async () => {
+          if (!reinspectTarget?.id) return;
+          if (!reinspectResult) {
+            message.warning('请选择复检结果');
+            return;
+          }
+          if (reinspectResult === 'FAIL' && !reinspectNote.trim()) {
+            message.warning('复检不合格必须填写不合格描述');
+            return;
+          }
+          try {
+            await onReinspect(reinspectTarget.id, {
+              result: reinspectResult,
+              remark: reinspectNote.trim() || undefined,
+            });
+            setReinspectTarget(null);
+          } catch (e) {
+            message.error((e as Error).message);
+          }
+        }}
+      >
+        <Space direction="vertical" size={10} style={{ width: '100%' }}>
+          <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+            {reinspectTarget
+              ? `${reinspectTarget.part_name}（${reinspectTarget.part_code}）×${reinspectTarget.quantity} · 委外单已返回`
+              : ''}
+          </Paragraph>
           <Space>
-            <Switch checked={force} onChange={setForce} />
-            <Text>强制（忽略阶段/处置限制，需填写原因）</Text>
+            <Text>复检结果</Text>
+            <Select
+              style={{ width: 180 }}
+              value={reinspectResult}
+              onChange={(v) => setReinspectResult(v as 'PASS' | 'FAIL' | undefined)}
+              options={[
+                { value: 'PASS', label: '合格' },
+                { value: 'FAIL', label: '不合格' },
+              ]}
+              placeholder="请选择"
+            />
           </Space>
-          <TextArea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="交接备注 / 强制原因" />
+          <TextArea
+            rows={3}
+            value={reinspectNote}
+            onChange={(e) => setReinspectNote(e.target.value)}
+            placeholder={reinspectResult === 'FAIL' ? '不合格描述（必填）' : '复检结论/说明（可选）'}
+          />
+          <Text type="secondary" style={{ fontSize: 'var(--op-font-2xs)' }}>
+            复检人按当前登录账号自动记录；最新记录为合格后才能执行「复检合格接收」。
+          </Text>
         </Space>
       </Modal>
     </>
@@ -1359,7 +1579,7 @@ function WarehouseTab({
   parts: PartRxDTO[];
   overview: ReceiveOverview | null;
   busy: boolean;
-  onHandover: (partIds: string[], note?: string, force?: boolean) => Promise<void>;
+  onHandover: (partIds: string[], note?: string) => Promise<void>;
 }) {
   const { message } = App.useApp();
   const [selected, setSelected] = useState<Key[]>([]);
@@ -1367,9 +1587,16 @@ function WarehouseTab({
   const [open, setOpen] = useState(false);
   const [largeStep, setLargeStep] = useState(0);
 
+  const acceptedOutsourceCodes = new Set(
+    (overview?.outsource_orders ?? [])
+      .filter((o) => ['ACCEPTED', 'COMPLETED'].includes(String(o.status ?? '').toUpperCase()))
+      .map((o) => o.part_code)
+      .filter((code): code is string => !!code),
+  );
   const candidates = parts.filter(
     (p) =>
-      (p.business_type === 'warehouse' || p.business_type === 'outsource') &&
+      (p.business_type === 'warehouse' ||
+        (p.business_type === 'outsource' && acceptedOutsourceCodes.has(p.part_code))) &&
       p.logistics_status !== 'TO_WAREHOUSE' &&
       p.logistics_status !== 'ISSUED',
   );
@@ -1399,7 +1626,7 @@ function WarehouseTab({
       <Card
         title="小件入立库缓存（OP04-1）"
         style={{ background: 'var(--op-bg-elevated)', marginBottom: 16 }}
-        extra={<Text type="secondary" style={{ fontSize: 12 }}>核验后登记，系统同时生成 AGV 转运任务</Text>}
+        extra={<Text type="secondary" style={{ fontSize: 'var(--op-font-2xs)' }}>核验后登记，系统同时生成 AGV 转运任务</Text>}
       >
         <Paragraph type="secondary">
           故检合格但尚未齐套的小零件，以及委外最终完成件，经收发工位核验后登记入立库；登记后库存从线边库出库，交接单号写入流水。

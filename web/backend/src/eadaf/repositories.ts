@@ -17,6 +17,7 @@ import type {
   LineStockItem,
   WbsNode,
   OutsourceOrder,
+  OutsourceReinspectionRecord,
   ScrapRecord,
   InventoryTransaction,
   NotificationLog,
@@ -36,6 +37,7 @@ import {
   mapInspectionItem,
   mapInspectionRecord,
   mapOutsource,
+  mapReinspection,
   mapPart,
   mapScrap,
   mapSlot,
@@ -54,6 +56,7 @@ import {
   toInspectionRecord,
   toInspectionItem,
   toOutsource,
+  toReinspection,
   toPart,
   toScrap,
   toSlot,
@@ -871,6 +874,27 @@ export const outsourceRepo = {
     eadafClient.update(R.outsourceOrder, id, toOutsource(body, false)),
 };
 
+// ============ 委外复检记录 ============
+export const reinspectionRepo = {
+  listByCard: (workCardId: string, params?: FindParams) =>
+    mappedFiltered<OutsourceReinspectionRecord>(
+      R.reinspectionRecord,
+      { workCardId },
+      mapReinspection,
+      { limit: params?.limit ?? 100 },
+    ),
+  create: (
+    body: Partial<OutsourceReinspectionRecord> & {
+      biz_no: string;
+      work_card_id: string;
+      work_card_part_id: string;
+      part_code: string;
+      result: 'PASS' | 'FAIL';
+    },
+  ) => eadafClient.create<Row>(R.reinspectionRecord, toReinspection(body)).then(mapReinspection),
+  remove: (id: string) => eadafClient.deleteOne(R.reinspectionRecord, id),
+};
+
 // ============ 报废记录 ============
 export const scrapRepo = {
   create: async (body: Partial<ScrapRecord> & { scrap_no: string; quantity: number; scrap_time: string }) => {
@@ -928,6 +952,11 @@ export const inventoryTxRepo = {
       .map(mapTx)
       .sort((a, b) => (b.transaction_time ?? '').localeCompare(a.transaction_time ?? ''))
       .slice(0, limit);
+  },
+  /** 全库流水（对账/审计用，分页取全量，不能截断） */
+  listAll: async () => {
+    const res = await eadafClient.findAll<Row>(R.inventoryTransaction, {});
+    return res.items.map(mapTx).sort((a, b) => (b.transaction_time ?? '').localeCompare(a.transaction_time ?? ''));
   },
   remove: (id: string) => eadafClient.deleteOne(R.inventoryTransaction, id),
 };
@@ -1089,6 +1118,7 @@ export const agvTaskRepo = {
     eadafClient.create<Row>(R.agvTask, toAgv(body)).then(mapAgv),
   update: (id: string, body: Partial<AgvTask>) =>
     eadafClient.update(R.agvTask, id, toAgv(body)),
+  remove: (id: string) => eadafClient.deleteOne(R.agvTask, id),
 };
 
 export type { FindResult };

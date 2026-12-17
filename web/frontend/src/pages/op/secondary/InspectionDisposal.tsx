@@ -569,7 +569,7 @@ export default function InspectionDisposal({
                     style={{
                       color: '#000',
                       fontFamily: 'monospace',
-                      fontSize: 13,
+                      fontSize: 'var(--op-font-2xs)',
                       lineHeight: 1.2,
                       marginBottom: 6,
                       textAlign: 'left',

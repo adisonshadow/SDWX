@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Modal, Segmented, Switch, App } from 'antd';
+import { Modal, Switch, App } from 'antd';
 import {
   ArrowLeftOutlined,
   LogoutOutlined,
@@ -18,7 +18,7 @@ import {
 import { logout } from '../auth/auth';
 import { fetchWorkstations } from '../api/opApi';
 import { isSecondaryScreen } from '../layout/opScreenMode';
-import { useLocalConfig } from '../hooks/useLocalConfig';
+import { useLocalConfig, useLocalHabits } from '../hooks/useLocalConfig';
 import { useOpContext } from '../layout/OPContext';
 import CallModal from './CallModal';
 import {
@@ -29,7 +29,6 @@ import {
   OP_WORKSTATION_TYPES,
   WORKSTATION_TYPE_LABELS,
   type WorkstationType,
-  type OpFontScale,
 } from '@fmms/shared';
 
 type MoreView = 'main' | 'station' | 'settings';
@@ -47,7 +46,9 @@ export default function OPMoreModal({
 }) {
   const { message, modal } = App.useApp();
   const ctx = useOpContext();
-  const { config, habits, updateConfig, updateHabits, isElectron } = useLocalConfig();
+  const { config, updateConfig, isElectron } = useLocalConfig();
+  const { updateHabits, setFontScale, getFontScale } = useLocalHabits();
+  const currentFontScale = getFontScale();
   const navigate = useNavigate();
   const location = useLocation();
   const isSecondary = isSecondaryScreen(location.pathname, location.search);
@@ -337,16 +338,21 @@ export default function OPMoreModal({
         {view === 'settings' && (
           <div className="op-more-settings">
             <div className="op-more-settings-label">字体大小</div>
-            <Segmented
-              block
-              size="large"
-              value={habits.font_scale ?? 'medium'}
-              options={OP_FONT_SCALES.map((scale) => ({
-                value: scale,
-                label: OP_FONT_SCALE_LABELS[scale],
-              }))}
-              onChange={(val) => updateHabits({ font_scale: val as OpFontScale })}
-            />
+            <div key={currentFontScale} className="op-font-scale-group" role="radiogroup" aria-label="字体大小">
+              {OP_FONT_SCALES.map((scale) => (
+                <label key={scale} className="op-font-scale-option">
+                  <input
+                    type="radio"
+                    name="op-font-scale"
+                    value={scale}
+                    defaultChecked={currentFontScale === scale}
+                    aria-label={`字体${OP_FONT_SCALE_LABELS[scale]}`}
+                    onChange={() => setFontScale(scale)}
+                  />
+                  <span>{OP_FONT_SCALE_LABELS[scale]}</span>
+                </label>
+              ))}
+            </div>
 
             {isElectron && (
               <>

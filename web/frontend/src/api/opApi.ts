@@ -12,6 +12,7 @@ import type {
   MeasuringTool,
   NotificationLog,
   OutsourceOrder,
+  OutsourceReinspectionRecord,
   LineStock,
   LineStockItem,
   TrayTemplate,
@@ -290,6 +291,7 @@ export interface ReceiveOverview {
     receive_date?: string;
     accepted_at?: string;
   }>;
+  reinspection_records: OutsourceReinspectionRecord[];
   /** 当前用户的串件权限（后端按 EADAF 权限计算） */
   permissions?: { line_issue_request: boolean; line_issue_approve: boolean };
 }
@@ -316,6 +318,7 @@ export const createInventoryMovement = (body: {
   target_stock_type?: string;
   part_code?: string;
   part_name?: string;
+  stock_item_id?: string;
   note?: string;
   force?: boolean;
   source_doc_type?: string;
@@ -325,6 +328,15 @@ export const createInventoryMovement = (body: {
     `${BASE}/inventory/transaction`,
     body,
   );
+
+/** 登记委外复检记录（PASS/FAIL；复检合格接收前必须已登记最新 PASS） */
+export const recordReinspection = (body: {
+  card_id: string;
+  part_id: string;
+  result: 'PASS' | 'FAIL';
+  inspector?: string;
+  remark?: string;
+}) => post<OutsourceReinspectionRecord>(`${BASE}/inventory/reinspection`, body);
 
 /** 立库交接：批量登记 + 生成 AGV 任务 */
 export const handoverToWarehouse = (body: {

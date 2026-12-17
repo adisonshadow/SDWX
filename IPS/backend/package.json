@@ -19,6 +19,7 @@
     "schema:meta": "node scripts/gen-schema-meta.mjs",
     "fields:meta": "node scripts/gen-entity-fields.mjs",
     "model:provision": "tsx src/scripts/provision-material-bom-model.ts",
+    "model:agv-reinspection": "tsx src/scripts/provision-agv-reinspection-model.ts",
     "model:sync-ifaces": "tsx src/scripts/sync-service-interfaces.ts",
     "migrate:material-bom": "tsx src/scripts/migrate-material-bom-model.ts",
     "seed:gantt": "tsx src/scripts/seed-gantt.ts",

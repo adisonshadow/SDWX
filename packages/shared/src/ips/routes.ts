@@ -52,6 +52,7 @@ export const EADAF_ROUTES = {
   // inspection
   inspectionItem: `${EADAF_SCOPES.inspection}/InspectionItem`,
   inspectionRecord: `${EADAF_SCOPES.inspection}/InspectionRecord`,
+  reinspectionRecord: `${EADAF_SCOPES.inspection}/ReinspectionRecord`,
   // production
   factoryOrder: `${EADAF_SCOPES.production}/FactoryOrder`,
   workshopOrder: `${EADAF_SCOPES.production}/WorkshopOrder`,

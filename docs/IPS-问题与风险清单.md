@@ -1369,3 +1369,82 @@ pnpm exec tsx src/scripts/cleanup-legacy-demo.ts        # 仅剩 7 条 id=null
 - 无头 Chrome：修理弹窗两个字段均渲染为多选（`ant-select-multiple`）；选择 磨削+焊接 并手输 `激光熔覆`，设备/工装选择 修理专用工装套件 并手输 `自制夹具`，提交请求为 `method="磨削、焊接、激光熔覆"`、`equipment="修理专用工装套件、自制夹具"`、`part_id` 正确；无页面异常。
 - 无头 Chrome（IPS 页面，mock BFF）：`/master/repair-resources` 渲染 6 条维修资源（4 条修理方法 + 工装 + 设备），类型标签、默认工位中文名正确；菜单「基础配置 → 维修资源」可展开找到；新建弹窗含 5 个字段，类型下拉含「修理方法」等 5 项，提交 body 为 `{resourceNo:'RES-METHOD-05',name:'喷涂',resourceType:'REPAIR_METHOD'}`；IPS 前端 `pnpm run build` 通过。
 - 注意：OPWeb 手输值不落维修资源字典（只存该修理记录）；字段 64/256 字符上限来自现有 RepairRecord 模型，超长会提示。
+
+---
+
+## 三十五、线边库全功能复测与整改（2026-12-17）
+
+> 针对「线边库出入库登记」全功能做真实测试（进程内 BFF + 真实 EADAF + 运行中 5180/5181 的 UI 无头 Chrome）。测试使用 `UITEST-`/`FINALCK-` 临时零件，已全部清理；用户工卡 `WC-2611-020` 未改动。复测结果为：主流程可正常操作，账实对账已归零。
+
+### 35.1 修复
+
+| 类别 | 问题 | 修复 |
+| --- | --- | --- |
+| 枚举阻断 | `AgvTask.status` 写小写导致立库交接/AGV 接口 400；`LineStockItem.status=PENDING_INSPECT` 不在 EADAF 枚举导致委外返回验收 400 | 统一 `PENDING`/`CANCELLED`；库存明细改用 `IN_STOCK`（待复检由 `WorkCardPart.logisticsStatus=RETURNED` 表达） |
+| 状态机 | 事件流水会阻断复检后的立库交接；已出库零件可被重新入库；串件可作用在报废/委外缓存且可被 force 绕过审批（C6）；`force` 可绕开库存/顺序校验；部分数量出库/移库造成跨库孤儿库存 | 立库交接按真实库存 + `OUTSOURCE_ACCEPT` 记录校验；入库动作禁止在已出库后直接重新入库；串件仅允许处置=零件暂存且当前在暂存库；`force` 仅允许三个入库动作覆盖处置类型且必须填写原因；零件动作强制整件数量（UI 显示“按整件登记”） |
+| 委外/单据 | 委外单复用取消/终止单、同卡同物料共享一单；委外发运/返回/复检及报废出库流水无单据号；事件流水被写成 `transfer` 且带数量 | 仅复用 `ISSUED/IN_PROGRESS/RETURNED` 活动单；新单 `bizNo=工卡零件 id` 精确区分同物料多件；委外单号/报废单号回填 `sourceDocNo`；事件流水 `transactionType=event`、`quantity=0`；复检合格接收必须填写复检结论（写入 remark） |
+| 修正匹配 | `ADJUST_OUT` 不按所选批次扣减，同物料多条旧库存可能扣错行 | 接口/页面传递 `stock_item_id`，`matchLot` 指定批次时精确命中，不再回退其它批次 |
+| 交接原子性/并发 | 立库交接先建 AGV 任务后逐件记账，中途失败会留半截账；并发入库可能丢更新 | 交接前校验业务/状态/批次数量并校验重复零件；失败按逆序回滚已记流水、结存和零件状态并删除 AGV 任务；BFF 进程内按工卡串行化库存写操作 |
+| 前端体验 | 未审批串件仍出现在出库弹窗；默认动作落到不可执行的立库交接；复检合格接收复选框被禁用；接收后阶段错乱；普通出库可绕过 AGV/立库交接；“全部最近流水”操作后不刷新 | 出库选项按阶段过滤，立库交接只走「立库交接」页签；移除通用 `/inventory/transaction` 的 `WAREHOUSE_IN`；返回阶段允许选择；复检接收后零件进入交接候选；委外弹窗只提交匹配阶段；`allTx` 随概览刷新；强制开关仅保留在工卡作业入库弹窗并改为“仅忽略处置类型” |
+| 对账 | 对账脚本仅取最近 500 条流水；演示库存在 5 条历史差异 | 新增全量流水查询 `listAll` 供对账使用；已执行 `reconcile-inventory.ts --fix` 补记 5 条期初调整，当前 8 个（库区×零件）全部一致 |
+
+### 35.2 行为口径
+
+- 涉零件动作按整件登记，不支持部分数量；如业务需要部分出库需另做拆件/剩余量模型。
+- 仅 `OUTSOURCE_CACHE_IN`/`STAGING_IN`/`SCRAP_IN` 允许 `force`，且只放宽处置类型（仍校验库存状态、重复、数量与审批）。
+- 出库/发运/报废出库/入立库后不能直接重新入库；委外返回验收是唯一的出库后入库路径，返回后必须“复检合格接收”才能做立库交接，复检接收必须填写复检结论/依据。
+- 立库交接统一走 `POST /api/op/inventory/handover`（生成 AGV 任务并写入每条流水 `sourceDocNo`）；`/inventory/transaction` 传 `WAREHOUSE_IN` 返回 400 `INVENTORY_USE_HANDOVER`。
+- 事件流水（串件申请/审批/驳回、复检合格接收）`transactionType=event`、`quantity=0`，不参与流水净额；旧数据中无 target 的 transfer 事件流水仍被对账忽略。
+
+### 35.3 验证
+
+- `pnpm --filter @fmms/shared typecheck`、`@fmms/web-bff typecheck`、`@fmms/web typecheck` 通过。
+- `inventory:verify`（A1–A5、B1、C1、D1）全部通过；`inventory:verify:http`（overview/C6/C2/C9/C1/立库交接）全部通过。
+- 临时 API 复测覆盖：force 不能绕过状态机、出库后再入库拒绝、串件库区限制、事件流水类型/数量、委外/报废单号、复检备注、未复检不可交接、复检后交接、取消单不复用、同物料多零件各自建单、账面修正按批次、并发入库串行化、`WAREHOUSE_IN` 入口限制、`/agv` PENDING；全部通过（脚本不随仓库）。
+- 无头 Chrome 实测运行中的 OPWeb（真实 BFF + EADAF）全流程通过：工卡作业批量入暂存/报废入库 → 线边库整件移库/连续移库 → 串件申请→审批→出库 → 报废出库 → 委外入缓存→发运→返回→复检合格接收（填写复检结论）→ 立库交接（AGV + 交接单号）；未审批零件的出库按钮禁用、出库弹窗仅剩可执行动作、移库弹窗固定显示整件数量。
+- `reconcile-inventory.ts`：2026-12-17 复测后共 8 个（库区×零件），差异 0，账实一致。
+
+### 35.4 当时仍受模型/业务限制（AGV/复检两项已在第三十六节补齐）
+
+> 2026-12-17 进一步获得直接修改 EADAF 的授权，以下第 1、2 项已通过新增字段/实体解决；并发与旧数据兼容项仍保留。
+
+- **AGV 通用弹窗方向/载具**：`IPS/service/AgvTask` 当前仅有 `taskNo/status/fromStation/toStation/workCardId` 五个字段，`/api/op/agv` 无法持久化 `action` 与 `carrier_info`（前端当前也未采集 carrier_info）；需扩展 EADAF 模型并同步服务接口后再做，不能用现有字段可靠表达。
+- **委外复检质量记录**：系统没有“复检记录/复检工卡”实体可关联；本次将复检合格接收加强为必须填写复检结论/依据并落流水备注作为人工留痕，严格的检验记录通过校验需另行建模复检工卡/记录。
+- **并发**：按工卡串行锁仅在单个 BFF 进程内有效，多实例部署或直接写 EADAF 仍依赖平台事务/乐观锁。
+- **旧数据兼容**：没有 `bizNo` 的历史委外单仍按 `partCode` 回退匹配；没有 `sourceDocType/sourceDocNo` 的历史流水保留原样，不做回填。
+
+---
+
+## 三十六、线边库平台模型补齐（2026-12-17 晚，直接修改 EADAF）
+
+> 用户明确授权直接修改 EADAF。已用 IPS 应用令牌调用建模接口完成并物化；未重启 EADAF，实时数据 API 已验证新字段与新实体可读写。
+
+### 36.1 EADAF 模型
+
+- 建模脚本：`IPS/backend/src/scripts/provision-agv-reinspection-model.ts`（默认 dry-run，`--apply` 幂等执行；含建实体/扩字段/物化/建服务/发布）。
+- `IPS:service:AgvTask` 新增并物化：`action`（varchar(16)，in=进站 / out=出站）、`carrierInfo`（varchar(255)，载具/转运信息）；原 `taskNo/status/fromStation/toStation/workCardId` 不变。
+- 新实体 `IPS:inspection:ReinspectionRecord`（复检记录，表 `ips_inspection_reinspection_record`）字段：`bizNo`、`name`、`remark`、`workCardId`、`workCardPartId`、`outsourceOrderId`、`orderNo`、`partCode`、`partName`、`quantity`、`result`（复用枚举 `IPS:production:InspectionResult`，业务只写 PASS/FAIL）、`inspector`、`inspectedAt`。
+- 新实体 4 个数据 API 服务已创建并发布：`IPS:inspection:ReinspectionRecordFind/Create/Update/Delete`，routePath 为 `IPS/inspection/ReinspectionRecord*`。
+- 契约同步：`docs/apis.json` 已从 EADAF 刷新（302 paths / 224 data endpoints）；`schemaMeta.ts`、`demo-fields.ts` 重生成（56 实体）；`packages/shared` 类型与 `EADAF_ROUTES` 已补。`sync-service-interfaces` 对两实体检查结果为 0 更新（这些服务没有生成的 requestParameterInterface，网关按实体字段校验，已实测新字段写入成功）。
+
+### 36.2 BFF / OPWeb 接入
+
+- AGV：`POST /api/op/agv` 现在必须传 `action`（in/out），把 `action` 与 `carrier_info` 写入 `AgvTask`；AGV 弹窗增加“载具/转运备注”输入；立库交接生成的 AGV 任务记 `action=out`；返回体直接是持久化后的任务。
+- 复检：新增 `POST /api/op/inventory/reinspection`（`card_id`、`part_id`、`result`=PASS|FAIL、`remark`；`inspector` 默认取当前登录用户），仅允许“已返回待复检”的委外零件登记，FAIL 必须填写不合格描述；`GET /inventory/overview` 返回 `reinspection_records`。
+- 门禁：`OUTSOURCE_ACCEPT` 要求当前活动委外单最新一条复检记录为 PASS，否则分别返回 409 `INVENTORY_REINSPECTION_REQUIRED` / `INVENTORY_REINSPECTION_FAILED`；原先“复检结论/依据”纯备注必填的口径被正式记录模型取代。
+- 页面：委外收发“已返回待复检”表格增加「复检结果」列和「登记复检」按钮/弹窗；复检合格接收前校验所选行已有 PASS 记录，弹窗文案同步更新。
+
+### 36.3 验证
+
+- 模型层：用 FMMS 应用令牌直接调用 EADAF API 创建/查询/删除带 `action`/`carrierInfo` 的 AgvTask，以及创建/查询/删除 ReinspectionRecord，均 200（测试数据已清理）。
+- 类型检查：`@fmms/shared`、`@fmms/web-bff`、`@fmms/web`、`@ips/backend` 全部通过。
+- `inventory:verify` 通过；`inventory:verify:http` 扩展覆盖“无复检记录 409 → 登记 FAIL 后接收 409 → 登记 PASS 后接收 200”。
+- 临时 API 复测覆盖委外链复检门禁、AGV 持久化 action/carrierInfo、缺 action 400；全部通过并清理。
+- 无头 Chrome 走通运行中 OPWeb：委外返回 → 行内「登记复检」选合格/填说明 → 复检记录出现在概览 → 复检合格接收 → 立库交接；页面正常。
+- 演示库 `reconcile-inventory.ts` 差异 0；测试零件/流水/结存/委外单/复检记录/AGV 任务均清理。
+
+### 36.4 仍保留限制
+
+- `AgvTask` 仍未补共享类型中的 `inboundRequestTime`/`outboundRequestTime`/`completedTime`/`remark` 等字段；PCS-AGV 状态回传仍未联调。
+- 复检记录目前是收发站人工登记的 PASS/FAIL 记录；尚未自动生成 PCS“复检工卡”或关联检验项记录，后者需另接 PCS 复检工卡闭环。
+- 并发串行锁仍只在单个 BFF 进程内有效；多实例部署需要平台事务/乐观锁。

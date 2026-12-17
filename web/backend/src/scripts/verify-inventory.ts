@@ -25,6 +25,7 @@ const codes = {
   staging: `VERIFY-STAGING-${ts}`,
   warehouse: `VERIFY-WH-${ts}`,
   outsource: `VERIFY-OS-${ts}`,
+  force: `VERIFY-FORCE-${ts}`,
 };
 
 const createdTxIds: string[] = [];
@@ -67,8 +68,11 @@ async function main(): Promise<void> {
   const stagingPartId = await createPart(cardId, codes.staging);
   const warehousePartId = await createPart(cardId, codes.warehouse, 'qualified');
   const outsourcePartId = await createPart(cardId, codes.outsource, 'outsource');
+  const forcePartId = await createPart(cardId, codes.force);
   const actor = { id: 'verify', name: '自动验证' };
-  console.log(`验证零件: staging=${stagingPartId} warehouse=${warehousePartId} outsource=${outsourcePartId}`);
+  console.log(
+    `验证零件: staging=${stagingPartId} warehouse=${warehousePartId} outsource=${outsourcePartId} force=${forcePartId}`,
+  );
 
   try {
     // ---------- A 零件暂存链 ----------
@@ -101,23 +105,42 @@ async function main(): Promise<void> {
     assert.equal(part?.logistics_status, 'SCRAPPED_OUT');
     console.log('✓ A4 报废出库：状态 SCRAPPED_OUT');
 
+    // A5：已出库后不能直接重新入库；force 只能放宽“处置类型不匹配”，且必须填原因
     await assert.rejects(
       recordMovement({ cardId, partId: stagingPartId, action: 'SCRAP_IN' }, actor),
       (e: unknown) => e instanceof InventoryError && e.code === 'INVENTORY_BIZ_MISMATCH',
     );
     await assert.rejects(
-      recordMovement({ cardId, partId: stagingPartId, action: 'SCRAP_IN', force: true }, actor),
+      recordMovement({ cardId, partId: forcePartId, action: 'SCRAP_IN' }, actor),
+      (e: unknown) => e instanceof InventoryError && e.code === 'INVENTORY_BIZ_MISMATCH',
+    );
+    await assert.rejects(
+      recordMovement({ cardId, partId: forcePartId, action: 'SCRAP_IN', force: true }, actor),
       (e: unknown) => e instanceof InventoryError && e.code === 'INVENTORY_NOTE_REQUIRED',
+    );
+    await assert.rejects(
+      recordMovement(
+        { cardId, partId: stagingPartId, action: 'SCRAP_IN', force: true, note: '验证已出库后强制入库' },
+        actor,
+      ),
+      (e: unknown) => e instanceof InventoryError && e.code === 'INVENTORY_ALREADY_OUTBOUND',
+    );
+    await assert.rejects(
+      recordMovement(
+        { cardId, partId: forcePartId, action: 'SCRAP_OUT', force: true, note: '验证非入库动作不可强制' },
+        actor,
+      ),
+      (e: unknown) => e instanceof InventoryError && e.code === 'INVENTORY_FORCE_NOT_ALLOWED',
     );
     const forced = await track(
       recordMovement(
-        { cardId, partId: stagingPartId, action: 'SCRAP_IN', force: true, note: '验证强制入库' },
+        { cardId, partId: forcePartId, action: 'SCRAP_IN', force: true, note: '验证强制入库' },
         actor,
       ),
     );
     assert.equal(forced.transaction.reason, 'SCRAP_IN');
     assert.match(forced.transaction.remark ?? '', /验证强制入库/);
-    console.log('✓ A5 业务类型不匹配 / 强制必须有原因 / 强制+原因放行');
+    console.log('✓ A5 已出库不可再入库 / 强制仅放宽处置类型且必须有原因 / 非入库动作不可强制');
 
     // ---------- B 合格件立库交接 ----------
     const handover = await handoverToWarehouse(
@@ -150,7 +173,9 @@ async function main(): Promise<void> {
     const overview = await buildOverview(cardId);
     const staging = overview.parts.find((p) => p.id === stagingPartId);
     const outsource = overview.parts.find((p) => p.id === outsourcePartId);
-    assert.equal(staging?.last_action, 'SCRAP_IN');
+    assert.equal(staging?.last_action, 'SCRAP_OUT');
+    const forcedPart = overview.parts.find((p) => p.id === forcePartId);
+    assert.equal(forcedPart?.last_action, 'SCRAP_IN');
     assert.equal(outsource?.last_action, 'OUTSOURCE_RETURN');
     assert.equal(outsource?.in_stock, true);
     assert.equal(outsource?.stock_type, 'staging');
@@ -178,7 +203,7 @@ async function main(): Promise<void> {
       }
     }
     for (const id of createdTaskIds) {
-      await repo.agvTaskRepo.update(id, { status: 'cancelled' }).catch(() => undefined);
+      await repo.agvTaskRepo.remove(id).catch(() => undefined);
     }
     const { eadafClient } = await import('../eadaf/EADAFClient.js');
     const { EADAF_ROUTES } = await import('@fmms/shared');

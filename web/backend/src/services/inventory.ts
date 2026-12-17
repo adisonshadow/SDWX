@@ -10,7 +10,15 @@
  * 5. **服务端校验**：动作合法性、业务类型匹配、结存是否足够、是否重复登记都在这里判定；前端只做展示。
  * 6. **写序与补偿**：先改结存 → 写流水 → 更新零件状态；任一步失败按逆序补偿（EADAF 无事务）。
  */
-import type { InventoryTransaction, LineStock, LineStockItem, OutsourceOrder, ScrapRecord, WorkCardPart } from '@fmms/shared';
+import type {
+  InventoryTransaction,
+  LineStock,
+  LineStockItem,
+  OutsourceOrder,
+  OutsourceReinspectionRecord,
+  ScrapRecord,
+  WorkCardPart,
+} from '@fmms/shared';
 import * as repo from '../eadaf/repositories.js';
 import {
   LINE_ISSUE_APPROVE_PERMISSION,
@@ -123,6 +131,7 @@ export const RX_ACTIONS: Record<RxAction, ActionMeta> = {
   LINE_ISSUE_REQUEST: {
     label: '串件申请',
     direction: 'event',
+    businessTypes: ['staging'],
     logisticsStatus: 'ISSUE_PENDING',
     needsPart: true,
     sourceDocType: 'LINE_ISSUE',
@@ -130,6 +139,7 @@ export const RX_ACTIONS: Record<RxAction, ActionMeta> = {
   LINE_ISSUE_APPROVE: {
     label: '串件审批通过',
     direction: 'event',
+    businessTypes: ['staging'],
     logisticsStatus: 'ISSUE_APPROVED',
     needsPart: true,
     sourceDocType: 'LINE_ISSUE',
@@ -137,6 +147,7 @@ export const RX_ACTIONS: Record<RxAction, ActionMeta> = {
   LINE_ISSUE_REJECT: {
     label: '串件审批驳回',
     direction: 'event',
+    businessTypes: ['staging'],
     logisticsStatus: 'IN_STOCK',
     needsPart: true,
     sourceDocType: 'LINE_ISSUE',
@@ -144,6 +155,7 @@ export const RX_ACTIONS: Record<RxAction, ActionMeta> = {
   LINE_ISSUE: {
     label: '出库至产线',
     direction: 'out',
+    businessTypes: ['staging'],
     logisticsStatus: 'ISSUED',
     needsPart: true,
     sourceDocType: 'WORK_CARD',
@@ -185,6 +197,16 @@ export const RX_ACTIONS: Record<RxAction, ActionMeta> = {
     needsPart: false,
     sourceDocType: 'COUNT',
   },
+};
+
+/** 只有入库动作允许“强制”（仅放宽处置类型校验；状态机/审批/数量校验始终执行） */
+const FORCEABLE_ACTIONS: RxAction[] = ['OUTSOURCE_CACHE_IN', 'STAGING_IN', 'SCRAP_IN'];
+const LINE_ISSUE_ACTIONS: RxAction[] = ['LINE_ISSUE_REQUEST', 'LINE_ISSUE_APPROVE', 'LINE_ISSUE_REJECT', 'LINE_ISSUE'];
+const OUTSOURCE_ACTIVE_STATUSES = new Set(['ISSUED', 'IN_PROGRESS', 'RETURNED']);
+const OUTSOURCE_PHASE_BY_ACTION: Partial<Record<RxAction, 'IN_PROGRESS' | 'RETURNED' | 'ACCEPTED'>> = {
+  OUTSOURCE_SHIP: 'IN_PROGRESS',
+  OUTSOURCE_RETURN: 'RETURNED',
+  OUTSOURCE_ACCEPT: 'ACCEPTED',
 };
 
 const INBOUND_ACTIONS: RxAction[] = ['OUTSOURCE_CACHE_IN', 'STAGING_IN', 'SCRAP_IN', 'OUTSOURCE_RETURN', 'TRANSFER'];
@@ -335,13 +357,15 @@ export interface OverviewDTO {
     receive_date?: string;
     accepted_at?: string;
   }>;
+  /** 本卡复检记录（委外返回后登记；最新记录参与复检合格接收校验） */
+  reinspection_records: OutsourceReinspectionRecord[];
   /** 当前用户对串件申请/审批的权限（C6） */
   permissions?: { line_issue_request: boolean; line_issue_approve: boolean };
 }
 
 // ============ 上下文 ============
 
-interface Actor {
+export interface Actor {
   id?: string;
   name?: string;
   /** 用户 access token（C6 权限校验；不是应用令牌） */
@@ -357,6 +381,8 @@ interface MovementInput {
   targetStockType?: StockType;
   partCode?: string;
   partName?: string;
+  /** 账面修正指定具体库存明细行（避免同物料多批次时扣错） */
+  stockItemId?: string;
   note?: string;
   force?: boolean;
   sourceDocType?: string;
@@ -376,18 +402,23 @@ interface Context {
   scraps: ScrapRecord[];
   /** 本卡委外单（C2：发运/返回/复检回写状态） */
   outsources: OutsourceOrder[];
+  /** 本卡复检记录（复检合格接收门禁） */
+  reinspections: OutsourceReinspectionRecord[];
   txsByPart: Map<string, InventoryTransaction[]>;
   lotsByStock: Map<string, LineStockItem[]>;
 }
 
 async function loadContext(cardId: string): Promise<Context> {
-  const [stocks, parts, txs, materials, scraps, outsources] = await Promise.all([
+  const [stocks, parts, txs, materials, scraps, outsources, reinspections] = await Promise.all([
     repo.lineStockRepo.list(),
     repo.workCardPartRepo.listByCard(cardId),
     repo.inventoryTxRepo.listByCard(cardId),
     repo.materialRepo.listAll().catch(() => [] as repo.MaterialLite[]),
     repo.scrapRepo.list({ workCardId: cardId }).catch(() => ({ items: [] as ScrapRecord[], total: 0 })),
     repo.outsourceRepo.list({ workCardId: cardId }).catch(() => ({ items: [] as OutsourceOrder[], total: 0 })),
+    repo.reinspectionRepo
+      .listByCard(cardId)
+      .catch(() => ({ items: [] as OutsourceReinspectionRecord[], total: 0 })),
   ]);
   const txsByPart = new Map<string, InventoryTransaction[]>();
   for (const tx of txs) {
@@ -405,6 +436,9 @@ async function loadContext(cardId: string): Promise<Context> {
     materials: new Map(materials.map((m) => [m.material_no, m])),
     scraps: scraps.items.sort((a, b) => (b.scrap_time ?? '').localeCompare(a.scrap_time ?? '')),
     outsources: outsources.items,
+    reinspections: reinspections.items.sort((a, b) =>
+      (b.inspected_at ?? '').localeCompare(a.inspected_at ?? ''),
+    ),
     txsByPart,
     lotsByStock: new Map(),
   };
@@ -452,6 +486,49 @@ function latestTx(ctx: Context, part: WorkCardPart): InventoryTransaction | null
   return [...list].sort((a, b) => (b.transaction_time ?? '').localeCompare(a.transaction_time ?? ''))[0];
 }
 
+/** 最近一条影响库存的流水（跳过串件审批/复检接收这类纯事件） */
+function latestStockTx(ctx: Context, part: WorkCardPart): InventoryTransaction | null {
+  if (!part.id) return null;
+  const list = [...(ctx.txsByPart.get(part.id) ?? [])].sort((a, b) =>
+    (b.transaction_time ?? '').localeCompare(a.transaction_time ?? ''),
+  );
+  return (
+    list.find((tx) => {
+      const action = tx.reason as RxAction | undefined;
+      return !action || RX_ACTIONS[action]?.direction !== 'event';
+    }) ?? null
+  );
+}
+
+function hasTxAction(ctx: Context, part: WorkCardPart, action: RxAction): boolean {
+  if (!part.id) return false;
+  return (ctx.txsByPart.get(part.id) ?? []).some((tx) => tx.reason === action);
+}
+
+/** 当前活动委外单：只认 ISSUED / IN_PROGRESS / RETURNED，历史终态单不再复用 */
+function activeOutsourceOrder(ctx: Context, part: WorkCardPart): OutsourceOrder | undefined {
+  const active = (o: OutsourceOrder) =>
+    o.part_code === part.part_code && OUTSOURCE_ACTIVE_STATUSES.has(String(o.outsource_status ?? '').toUpperCase());
+  // 新单以 bizNo=工卡零件 id 精确关联；旧单没有 bizNo 时才退回 partCode 匹配
+  return ctx.outsources.find((o) => active(o) && !!part.id && o.biz_no === part.id) ??
+    ctx.outsources.find((o) => active(o) && !o.biz_no);
+}
+
+/** 最近的复检记录（可按当前委外单号过滤）；复检合格接收必须是最新一条 PASS */
+function latestReinspection(
+  ctx: Context,
+  part: WorkCardPart,
+  orderNo?: string,
+): OutsourceReinspectionRecord | undefined {
+  return ctx.reinspections
+    .filter(
+      (r) =>
+        r.work_card_part_id === part.id &&
+        (!orderNo || r.order_no === orderNo),
+    )
+    .sort((a, b) => (b.inspected_at ?? '').localeCompare(a.inspected_at ?? ''))[0];
+}
+
 /** 批次匹配：来源零件行优先，其次件条码，最后才是无来源的物料级库存 */
 function matchLot(
   lots: LineStockItem[],
@@ -459,8 +536,8 @@ function matchLot(
   opts: { partCode?: string; stockItemId?: string },
 ): LineStockItem | null {
   if (opts.stockItemId) {
-    const byId = lots.find((l) => l.id === opts.stockItemId);
-    if (byId) return byId;
+    // 指定了批次 id 就必须精确命中，不能悄悄回退到同物料的其它批次
+    return lots.find((l) => l.id === opts.stockItemId) ?? null;
   }
   if (part) {
     if (part.id) {
@@ -563,12 +640,12 @@ async function removeLotQuantity(
   return { item: hit, before };
 }
 
-function validateState(ctx: Context, part: WorkCardPart, action: RxAction, meta: ActionMeta, force?: boolean): void {
+function validateState(ctx: Context, part: WorkCardPart, action: RxAction, meta: ActionMeta): void {
   const latest = latestTx(ctx, part);
-  if (latest && latest.reason === action) {
+  // 移库可以连续多次（暂存→报废→待委外等），不按“最近一条同类动作”判重
+  if (action !== 'TRANSFER' && latest && latest.reason === action) {
     throw new InventoryError(`该零件已登记「${meta.label}」，请勿重复操作`, 409, 'INVENTORY_DUPLICATE');
   }
-  if (force) return;
 
   const inStock = currentStockType(ctx, part);
   if (meta.direction === 'in' && inStock) {
@@ -577,6 +654,23 @@ function validateState(ctx: Context, part: WorkCardPart, action: RxAction, meta:
       409,
       'INVENTORY_ALREADY_IN_STOCK',
     );
+  }
+  // 出库/发运/报废出库/入立库后不能直接重新入库（委外返回走专用返回验收流程）
+  if (meta.direction === 'in' && action !== 'OUTSOURCE_RETURN') {
+    const latestStock = latestStockTx(ctx, part);
+    if (latestStock && !isInboundAction(latestStock.reason)) {
+      throw new InventoryError(
+        '该零件已出库/发运，不能直接重新入库；请按对应的退回/返回流程处理',
+        409,
+        'INVENTORY_ALREADY_OUTBOUND',
+      );
+    }
+  }
+  if (action === 'OUTSOURCE_CACHE_IN') {
+    const active = activeOutsourceOrder(ctx, part);
+    if (active) {
+      throw new InventoryError('该零件存在在途委外单，不能再次入待委外缓存', 409, 'INVENTORY_ACTIVE_OUTSOURCE');
+    }
   }
   if (meta.direction === 'transfer' && !inStock) {
     throw new InventoryError('该零件不在线边库，无法移库', 409, 'INVENTORY_NOT_IN_STOCK');
@@ -593,11 +687,40 @@ function validateState(ctx: Context, part: WorkCardPart, action: RxAction, meta:
   if (meta.direction === 'out' && action !== 'WAREHOUSE_IN' && !inStock) {
     throw new InventoryError('该零件不在线边库，无法出库', 409, 'INVENTORY_NOT_IN_STOCK');
   }
-  if (action === 'WAREHOUSE_IN' && latest && !isInboundAction(latest.reason)) {
-    throw new InventoryError('该零件已出库，不能重复做立库交接', 409, 'INVENTORY_BAD_SEQUENCE');
+  if (action === 'WAREHOUSE_IN') {
+    const latestStock = latestStockTx(ctx, part);
+    const biz = businessTypeOf(part);
+    if (biz === 'outsource') {
+      // 委外件须先完成「复检合格接收」再交接，且必须仍在某个线边库
+      if (!hasTxAction(ctx, part, 'OUTSOURCE_ACCEPT')) {
+        throw new InventoryError('委外件需先完成「复检合格接收」，才能做立库交接', 409, 'INVENTORY_BAD_SEQUENCE');
+      }
+      if (!inStock) {
+        throw new InventoryError('该零件不在线边库，无法做立库交接', 409, 'INVENTORY_NOT_IN_STOCK');
+      }
+    } else if (latestStock && !isInboundAction(latestStock.reason)) {
+      throw new InventoryError('该零件已出库，不能重复做立库交接', 409, 'INVENTORY_BAD_SEQUENCE');
+    }
   }
-  if (action === 'OUTSOURCE_ACCEPT' && latest?.reason !== 'OUTSOURCE_RETURN') {
-    throw new InventoryError('该零件没有「委外返回验收」记录，不能做复检合格接收', 409, 'INVENTORY_BAD_SEQUENCE');
+  if (action === 'OUTSOURCE_ACCEPT') {
+    if (latest?.reason !== 'OUTSOURCE_RETURN') {
+      throw new InventoryError('该零件没有「委外返回验收」记录，不能做复检合格接收', 409, 'INVENTORY_BAD_SEQUENCE');
+    }
+    const active = activeOutsourceOrder(ctx, part);
+    if (!active) {
+      throw new InventoryError('该零件没有待接收的委外单，不能做复检合格接收', 409, 'INVENTORY_BAD_SEQUENCE');
+    }
+    const reinspection = latestReinspection(ctx, part, active.order_no);
+    if (!reinspection) {
+      throw new InventoryError('该零件尚未登记复检记录，请先登记复检结果', 409, 'INVENTORY_REINSPECTION_REQUIRED');
+    }
+    if (reinspection.result !== 'PASS') {
+      throw new InventoryError('该零件最近一次复检结果不是合格，不能做复检合格接收', 409, 'INVENTORY_REINSPECTION_FAILED');
+    }
+  }
+  // 串件只针对处置为“零件暂存”的零件，且只能从暂存库发起/审批/出库
+  if (LINE_ISSUE_ACTIONS.includes(action) && inStock !== 'staging') {
+    throw new InventoryError('串件动作只能在「零件暂存」库执行', 409, 'INVENTORY_BAD_STOCK');
   }
   if (action === 'LINE_ISSUE_REQUEST') {
     if (!inStock) throw new InventoryError('该零件不在线边库，不能发起串件申请', 409, 'INVENTORY_NOT_IN_STOCK');
@@ -647,11 +770,10 @@ async function syncOutsource(
   part: WorkCardPart,
   phase: 'IN_PROGRESS' | 'RETURNED' | 'ACCEPTED',
   actor?: Actor,
+  orderNo?: string,
 ): Promise<void> {
   const now = new Date().toISOString();
-  const hit =
-    ctx.outsources.find((o) => o.part_code === part.part_code && o.outsource_status !== 'CANCELLED') ??
-    ctx.outsources.find((o) => o.part_code === part.part_code);
+  const hit = activeOutsourceOrder(ctx, part);
   try {
     if (hit?.id) {
       const patch: Partial<OutsourceOrder> =
@@ -665,12 +787,14 @@ async function syncOutsource(
                 receive_date: hit.receive_date ?? now,
                 accepted_at: now,
               };
+      if (!hit.biz_no && part.id) patch.biz_no = part.id;
       await repo.outsourceRepo.update(hit.id, patch);
       Object.assign(hit, patch);
       return;
     }
     const created = await repo.outsourceRepo.create({
-      order_no: `WW-${Date.now()}`,
+      order_no: orderNo ?? `WW-${Date.now()}`,
+      biz_no: part.id,
       workCardId: ctx.cardId,
       part_code: part.part_code,
       part_name: part.part_name,
@@ -723,7 +847,30 @@ function toStockItemDTO(ctx: Context, item: LineStockItem): StockItemDTO {
   };
 }
 
-export async function recordMovement(
+const cardLocks = new Map<string, Promise<void>>();
+
+/** 单进程内按工卡串行化线边库写操作，避免并发读改写丢库存（EADAF 无事务/乐观锁） */
+function withCardLock<T>(cardId: string, task: () => Promise<T>): Promise<T> {
+  const prev = cardLocks.get(cardId) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = prev.catch(() => undefined).then(() => gate);
+  cardLocks.set(cardId, tail);
+  return prev
+    .catch(() => undefined)
+    .then(async () => {
+      try {
+        return await task();
+      } finally {
+        release();
+        if (cardLocks.get(cardId) === tail) cardLocks.delete(cardId);
+      }
+    });
+}
+
+async function recordMovementCore(
   input: MovementInput,
   actor?: Actor,
   shared?: Context,
@@ -731,6 +878,12 @@ export async function recordMovement(
   const meta = RX_ACTIONS[input.action];
   if (!meta) throw new InventoryError(`不支持的动作: ${input.action}`, 400);
   if (!input.cardId) throw new InventoryError('缺少 card_id', 400);
+  if (input.force && !FORCEABLE_ACTIONS.includes(input.action)) {
+    throw new InventoryError(`动作「${meta.label}」不允许强制操作`, 400, 'INVENTORY_FORCE_NOT_ALLOWED');
+  }
+  if (input.force && !input.note?.trim()) {
+    throw new InventoryError('强制操作必须填写原因', 400, 'INVENTORY_NOTE_REQUIRED');
+  }
   const ctx = shared ?? (await loadContext(input.cardId));
 
   // C6：串件申请/审批是两个独立权限（EADAF 权限配置）
@@ -758,10 +911,18 @@ export async function recordMovement(
   if (!Number.isFinite(quantity) || !Number.isInteger(quantity) || quantity <= 0) {
     throw new InventoryError('数量必须为正整数', 400);
   }
+  // 件级/批次台账按整件登记；部分数量需要拆件/剩余量建模，当前不允许直接部分出入库
+  if (part && meta.needsPart && quantity !== Number(part.quantity ?? 0)) {
+    throw new InventoryError(
+      `零件「${part.part_name ?? part.part_code}」按整件登记，数量必须为 ${part.quantity}`,
+      400,
+      'INVENTORY_PART_QUANTITY',
+    );
+  }
 
   if (part) {
     checkBusinessType(part, meta, input.force, input.note);
-    validateState(ctx, part, input.action, meta, input.force);
+    validateState(ctx, part, input.action, meta);
   }
 
   // 决定来源/目标库
@@ -818,7 +979,10 @@ export async function recordMovement(
       quantity,
       unit,
       barcode: part?.barcode,
-      status: input.action === 'OUTSOURCE_RETURN' ? 'PENDING_INSPECT' : 'IN_STOCK',
+      // LineStockItemStatus 仅允许 IN_STOCK/RESERVED/ISSUED/CONSUMED/RETURNED；
+      // 委外返回的“待复检”由 WorkCardPart.logisticsStatus=RETURNED 表达
+      status: 'IN_STOCK',
+      stockItemId: part ? undefined : input.stockItemId,
       binCode,
     });
     movedItem = added.item;
@@ -831,7 +995,7 @@ export async function recordMovement(
     const removed = await removeLotQuantity(ctx, sourceStockId, part, {
       quantity,
       partCode: input.partCode,
-      stockItemId: part?.stock_item_id || undefined,
+      stockItemId: part ? part.stock_item_id || undefined : input.stockItemId || undefined,
       allowMissing: input.action === 'WAREHOUSE_IN',
     });
     movedItem = removed.item;
@@ -861,12 +1025,28 @@ export async function recordMovement(
 
   // 2) 写流水
   const time = txTime();
-  const transactionType = meta.direction === 'in' ? 'stock_in' : meta.direction === 'out' ? 'stock_out' : 'transfer';
+  const isEvent = meta.direction === 'event';
+  const transactionType =
+    meta.direction === 'in' ? 'stock_in' : meta.direction === 'out' ? 'stock_out' : meta.direction === 'transfer' ? 'transfer' : 'event';
+  const storedQuantity = isEvent ? 0 : quantity;
   const note = input.note?.trim();
-  // C1：报废入账由收发实物确认，回填对应报废单号（没有报废单则留空，不阻断）
   let sourceDocNo = input.sourceDocNo;
-  if (!sourceDocNo && input.action === 'SCRAP_IN' && part) {
-    sourceDocNo = ctx.scraps.find((s) => s.part_code === part.part_code)?.scrap_no;
+  let outsourceOrderNo: string | undefined;
+  const outsourcePhase = OUTSOURCE_PHASE_BY_ACTION[input.action];
+  if (part) {
+    // C1/C5：报废入账/出库都按“工卡 + 物料编码”回填对应报废单号（没有报废单则不阻断）
+    if ((input.action === 'SCRAP_IN' || input.action === 'SCRAP_OUT') && !sourceDocNo) {
+      sourceDocNo = ctx.scraps.find((s) => s.part_code === part.part_code)?.scrap_no;
+    }
+    // C2：发运/返回/复检前先解析（或预留）委外单号，写进流水，并用于本次自动建单
+    if (outsourcePhase) {
+      const active = activeOutsourceOrder(ctx, part);
+      outsourceOrderNo = active?.order_no;
+      if (!outsourceOrderNo) {
+        outsourceOrderNo = sourceDocNo ?? `WW-${Date.now()}`;
+      }
+      if (!sourceDocNo) sourceDocNo = outsourceOrderNo;
+    }
   }
   let tx: InventoryTransaction;
   try {
@@ -877,7 +1057,7 @@ export async function recordMovement(
       part_code: part?.part_code ?? input.partCode ?? '',
       part_name: part?.part_name ?? input.partName,
       transaction_type: transactionType,
-      quantity,
+      quantity: storedQuantity,
       unit,
       operator_id: actor?.id,
       operator_name: actor?.name,
@@ -899,11 +1079,7 @@ export async function recordMovement(
   }
 
   // C2：委外单状态随收发动作回写（发运→委外中、返回→已返回、复检→已接受）
-  if (part) {
-    if (input.action === 'OUTSOURCE_SHIP') await syncOutsource(ctx, part, 'IN_PROGRESS', actor);
-    else if (input.action === 'OUTSOURCE_RETURN') await syncOutsource(ctx, part, 'RETURNED', actor);
-    else if (input.action === 'OUTSOURCE_ACCEPT') await syncOutsource(ctx, part, 'ACCEPTED', actor);
-  }
+  if (part && outsourcePhase) await syncOutsource(ctx, part, outsourcePhase, actor, outsourceOrderNo);
 
   // 3) 更新零件收发状态（去规范化；失败只告警，账以流水为准）
   if (part?.id) {
@@ -931,6 +1107,75 @@ export async function recordMovement(
   const touched = sourceStock?.id ?? targetStock?.id;
   const stockItems = touched ? (await lotsOf(ctx, touched)).map((i) => toStockItemDTO(ctx, i)) : [];
   return { transaction: tx, part, stock_items: stockItems };
+}
+
+/** 对外入口：同一工卡的写操作串行执行（进程内），避免并发读改写丢库存 */
+export async function recordMovement(input: MovementInput, actor?: Actor): Promise<MovementResult> {
+  return withCardLock(input.cardId || '__missing_card__', () => recordMovementCore(input, actor));
+}
+
+export interface ReinspectionInput {
+  cardId: string;
+  partId: string;
+  result: string;
+  inspector?: string;
+  remark?: string;
+}
+
+async function recordOutsourceReinspectionCore(
+  input: ReinspectionInput,
+  actor?: Actor,
+): Promise<OutsourceReinspectionRecord> {
+  if (!input.cardId) throw new InventoryError('缺少 card_id', 400);
+  if (!input.partId) throw new InventoryError('缺少 part_id', 400);
+  const result = String(input.result ?? '').trim().toUpperCase();
+  if (result !== 'PASS' && result !== 'FAIL') {
+    throw new InventoryError('复检结果只能是 PASS 或 FAIL', 400, 'INVENTORY_INVALID_RESULT');
+  }
+  const remark = input.remark?.trim();
+  if (result === 'FAIL' && !remark) {
+    throw new InventoryError('复检不合格必须填写不合格描述', 400, 'INVENTORY_NOTE_REQUIRED');
+  }
+  const ctx = await loadContext(input.cardId);
+  const part = ctx.parts.find((p) => p.id === input.partId);
+  if (!part) throw new InventoryError('零件不属于该工卡', 404, 'PART_NOT_FOUND');
+  if (!part.id) throw new InventoryError('零件缺少 id，不能登记复检记录', 409, 'PART_NOT_FOUND');
+  if (businessTypeOf(part) !== 'outsource') {
+    throw new InventoryError('只有处置为待委外的零件可以登记复检记录', 409, 'INVENTORY_BIZ_MISMATCH');
+  }
+  const active = activeOutsourceOrder(ctx, part);
+  const latest = latestTx(ctx, part);
+  if (
+    !active ||
+    String(active.outsource_status ?? '').toUpperCase() !== 'RETURNED' ||
+    latest?.reason !== 'OUTSOURCE_RETURN' ||
+    currentStockType(ctx, part) !== 'staging'
+  ) {
+    throw new InventoryError('该零件当前不在“已返回待复检”状态，不能登记复检记录', 409, 'INVENTORY_BAD_SEQUENCE');
+  }
+  return repo.reinspectionRepo.create({
+    biz_no: `RI-${Date.now()}`,
+    name: `复检记录-${part.part_name || part.part_code}`,
+    work_card_id: input.cardId,
+    work_card_part_id: part.id,
+    outsource_order_id: active.id,
+    order_no: active.order_no,
+    part_code: part.part_code,
+    part_name: part.part_name,
+    quantity: part.quantity ?? 0,
+    result: result as 'PASS' | 'FAIL',
+    inspector: input.inspector?.trim() || actor?.name || actor?.id || '系统',
+    inspected_at: new Date().toISOString(),
+    remark,
+  });
+}
+
+/** 登记委外复检记录（PASS/FAIL）；复检合格接收动作会校验当前委外单最新一条复检记录为 PASS */
+export async function recordOutsourceReinspection(
+  input: ReinspectionInput,
+  actor?: Actor,
+): Promise<OutsourceReinspectionRecord> {
+  return withCardLock(input.cardId || '__missing_card__', () => recordOutsourceReinspectionCore(input, actor));
 }
 
 // ============ 查询 ============
@@ -1047,6 +1292,7 @@ export async function buildOverview(
       receive_date: o.receive_date,
       accepted_at: o.accepted_at,
     })),
+    reinspection_records: ctx.reinspections,
     permissions,
   };
 }
@@ -1065,6 +1311,7 @@ export async function listTransactions(params: {
     materials: new Map(),
     scraps: [],
     outsources: [],
+    reinspections: [],
     txsByPart: new Map(),
     lotsByStock: new Map(),
   };
@@ -1085,48 +1332,132 @@ export interface HandoverResult {
   movements: MovementResult[];
 }
 
-export async function handoverToWarehouse(
-  input: { cardId: string; partIds: string[]; stationCode?: string; note?: string; force?: boolean },
-  actor?: Actor,
-): Promise<HandoverResult> {
+interface HandoverInput {
+  cardId: string;
+  partIds: string[];
+  stationCode?: string;
+  note?: string;
+  force?: boolean;
+}
+
+interface HandoverPartSnapshot {
+  logistics?: string;
+  stockItemId?: string;
+}
+
+async function rollbackHandoverMovement(
+  result: MovementResult,
+  snapshots: Map<string, HandoverPartSnapshot>,
+): Promise<void> {
+  const tx = result.transaction;
+  if (tx.stock_item_id && tx.stock_id) {
+    try {
+      const after = result.stock_items.find((i) => i.id === tx.stock_item_id)?.quantity ?? 0;
+      await repo.lineStockItemRepo.update(tx.stock_item_id, { quantity: after + tx.quantity });
+    } catch (e) {
+      console.warn(`[inventory] 交接回滚结存失败（${tx.part_code}）: ${(e as Error).message}`);
+    }
+  }
+  if (tx.work_card_part_id) {
+    try {
+      const snap = snapshots.get(tx.work_card_part_id);
+      const patch: Partial<WorkCardPart> = { logistics_status: snap?.logistics ?? 'PENDING' };
+      if (snap?.stockItemId) patch.stock_item_id = snap.stockItemId;
+      await repo.workCardPartRepo.update(tx.work_card_part_id, patch);
+    } catch (e) {
+      console.warn(`[inventory] 交接回滚零件状态失败（${tx.part_code}）: ${(e as Error).message}`);
+    }
+  }
+  if (tx.id) {
+    await repo.inventoryTxRepo.remove(tx.id).catch((e: Error) => {
+      console.warn(`[inventory] 交接回滚流水失败（${tx.id}）: ${e.message}`);
+    });
+  }
+}
+
+async function assertHandoverStock(ctx: Context, part: WorkCardPart): Promise<void> {
+  const stockType = currentStockType(ctx, part);
+  if (!stockType) return;
+  const stock = stockByType(ctx, stockType);
+  const lots = stock.id ? await lotsOf(ctx, stock.id) : [];
+  const lot = matchLot(lots, part, { stockItemId: part.stock_item_id || undefined });
+  const available = lot?.quantity ?? 0;
+  const required = Number(part.quantity ?? 0);
+  if (!lot || available < required) {
+    throw new InventoryError(`库存不足：当前 ${available}，需要 ${required}`, 409, 'INVENTORY_SHORTAGE', {
+      partId: part.id,
+      available,
+      required,
+    });
+  }
+}
+
+async function handoverToWarehouseCore(input: HandoverInput, actor?: Actor): Promise<HandoverResult> {
   if (!input.cardId) throw new InventoryError('缺少 card_id', 400);
   if (!input.partIds?.length) throw new InventoryError('请选择要交接的零件', 400);
+  if (input.force) {
+    throw new InventoryError('立库交接不允许强制操作', 400, 'INVENTORY_FORCE_NOT_ALLOWED');
+  }
+  if (new Set(input.partIds).size !== input.partIds.length) {
+    throw new InventoryError('交接零件不能重复', 400, 'INVENTORY_BAD_REQUEST');
+  }
 
   const ctx = await loadContext(input.cardId);
-  // 先整体校验，避免创建任务后中途失败
+  const snapshots = new Map<string, HandoverPartSnapshot>();
+  // 先整体校验（业务类型/状态/批次数量），避免创建任务后才在中途失败
   for (const partId of input.partIds) {
     const part = ctx.parts.find((p) => p.id === partId);
     if (!part) throw new InventoryError(`零件不属于该工卡: ${partId}`, 404, 'PART_NOT_FOUND');
-    checkBusinessType(part, RX_ACTIONS.WAREHOUSE_IN, input.force, input.note);
-    validateState(ctx, part, 'WAREHOUSE_IN', RX_ACTIONS.WAREHOUSE_IN, input.force);
+    checkBusinessType(part, RX_ACTIONS.WAREHOUSE_IN);
+    validateState(ctx, part, 'WAREHOUSE_IN', RX_ACTIONS.WAREHOUSE_IN);
+    await assertHandoverStock(ctx, part);
+    snapshots.set(partId, { logistics: part.logistics_status ?? undefined, stockItemId: part.stock_item_id ?? undefined });
   }
 
   const taskNo = `AGV-${Date.now()}`;
   const task = await repo.agvTaskRepo.create({
     taskNo,
+    action: 'out',
     fromStation: input.stationCode || 'OP04',
     toStation: 'WS-STORE-01',
     workCardId: input.cardId,
-    status: 'pending',
+    status: 'PENDING',
   });
 
   const movements: MovementResult[] = [];
-  for (const partId of input.partIds) {
-    movements.push(
-      await recordMovement(
-        {
-          cardId: input.cardId,
-          partId,
-          action: 'WAREHOUSE_IN',
-          note: input.note,
-          force: input.force,
-          sourceDocType: 'HANDOVER',
-          sourceDocNo: taskNo,
-        },
-        actor,
-        ctx,
-      ),
-    );
+  try {
+    for (const partId of input.partIds) {
+      movements.push(
+        await recordMovementCore(
+          {
+            cardId: input.cardId,
+            partId,
+            action: 'WAREHOUSE_IN',
+            note: input.note,
+            sourceDocType: 'HANDOVER',
+            sourceDocNo: taskNo,
+          },
+          actor,
+          ctx,
+        ),
+      );
+    }
+  } catch (e) {
+    // EADAF 无事务：中途失败时按逆序回滚已完成的交接，避免出现“任务已建、部分零件已出库”的半截账
+    for (let i = movements.length - 1; i >= 0; i -= 1) {
+      await rollbackHandoverMovement(movements[i], snapshots);
+    }
+    if (task.id) await repo.agvTaskRepo.remove(task.id).catch((err: Error) => {
+      console.warn(`[inventory] 交接失败后清理 AGV 任务失败（${task.id}）: ${err.message}`);
+    });
+    throw e;
   }
   return { task: { id: task.id, taskNo }, movements };
+}
+
+export async function handoverToWarehouse(
+  input: HandoverInput,
+  actor?: Actor,
+): Promise<HandoverResult> {
+  return withCardLock(input.cardId || '__missing_card__', () => handoverToWarehouseCore(input, actor));
 }

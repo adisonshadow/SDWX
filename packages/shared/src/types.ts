@@ -231,7 +231,7 @@ export interface LineStockItem {
   source_card_id?: string;
   /** 来源工卡零件行 */
   source_part_id?: string;
-  /** IN_STOCK / PENDING_INSPECT / FROZEN */
+  /** 见 LineStockItemStatusEnum：IN_STOCK / RESERVED / ISSUED / CONSUMED / RETURNED */
   status?: string;
   /** 计量单位 */
   unit?: string;
@@ -277,6 +277,8 @@ export interface WorkCardPart {
 export interface OutsourceOrder {
   id?: string;
   order_no: string;
+  /** 业务编号：BFF 新建委外单时写入来源工卡零件 id，用于同卡同物料多件时区分订单 */
+  biz_no?: string;
   workCardId?: string;
   operator_id?: string;
   operator_name?: string;
@@ -290,6 +292,26 @@ export interface OutsourceOrder {
   send_date?: string;
   receive_date?: string;
   accepted_at?: string;
+  remark?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+/** 委外复检记录（收发站登记的复检结果，供复检合格接收校验） */
+export interface OutsourceReinspectionRecord {
+  id?: string;
+  biz_no?: string;
+  name?: string;
+  work_card_id?: string;
+  work_card_part_id?: string;
+  outsource_order_id?: string;
+  order_no?: string;
+  part_code: string;
+  part_name?: string;
+  quantity?: number;
+  result: InspectionResult;
+  inspector?: string;
+  inspected_at?: string;
   remark?: string;
   created_at?: string;
   updated_at?: string;
@@ -469,6 +491,8 @@ export interface Bop {
 export interface AgvTask {
   id?: string;
   taskNo: string;
+  /** 转运方向：in=进站，out=出站；立库交接生成的任务为 out */
+  action?: 'in' | 'out';
   fromStation: string;
   toStation: string;
   /** 关联工卡（立库交接/收发转运） */

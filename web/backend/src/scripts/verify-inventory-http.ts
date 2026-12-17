@@ -3,10 +3,11 @@
  *
  * 覆盖：
  *  - 总览/收发流水/立库交接
- *  - C2 委外状态回写：发运→IN_PROGRESS、返回→RETURNED、复检→ACCEPTED
+ *  - AGV action/carrierInfo 持久化
+ *  - C2 委外状态回写：发运→IN_PROGRESS、返回→RETURNED、复检记录（PASS/FAIL）门禁→ACCEPTED
  *  - C6 串件审批：申请→未审批出库 409→审批→出库；发起/审批走 EADAF 权限（admin 为 SUPER_ADMIN 直通）
  *
- * 会临时建 3 个验证零件与相关流水/委外单/AGV 任务，结束（含失败）全部清理。
+ * 会临时建 5 个验证零件与相关流水/委外单/复检记录/AGV 任务，结束（含失败）全部清理。
  * 用法（web/backend）：
  *   pnpm exec tsx src/scripts/verify-inventory-http.ts
  */
@@ -195,7 +196,7 @@ async function main(): Promise<void> {
     assert.equal(afterIssue?.last_action, 'LINE_ISSUE');
     console.log('✓ C6：申请→未审批出库 409（不允许先出后补账）→审批→出库');
 
-    // ---- C2：委外状态回写 ----
+    // ---- C2：委外状态回写 + 复检记录门禁 ----
     const cacheIn = await call('POST', '/inventory/transaction', {
       card_id: cardId,
       part_id: outsourcePartId,
@@ -208,25 +209,83 @@ async function main(): Promise<void> {
       false,
       '未发运前不应生成委外单',
     );
-    const steps: Array<{ action: string; expected: string }> = [
-      { action: 'OUTSOURCE_SHIP', expected: 'IN_PROGRESS' },
-      { action: 'OUTSOURCE_RETURN', expected: 'RETURNED' },
-      { action: 'OUTSOURCE_ACCEPT', expected: 'ACCEPTED' },
-    ];
-    for (const step of steps) {
-      const res = await call('POST', '/inventory/transaction', {
-        card_id: cardId,
-        part_id: outsourcePartId,
-        action: step.action,
-      });
-      assert.equal(res.status, 200, `${step.action} 失败: ${res.json?.message}`);
-      if (txId(res)) createdTx.push(txId(res) as string);
-      const order = (await overviewOrders()).find((o) => o.part_code === codes.outsource);
-      assert.ok(order, `${step.action} 后未找到委外单`);
-      if (order.id && !createdOrders.includes(order.id)) createdOrders.push(order.id);
-      assert.equal(order.status, step.expected, `${step.action} 后委外单状态应为 ${step.expected}`);
-    }
-    console.log('✓ C2：发运→IN_PROGRESS、返回→RETURNED、复检接受→ACCEPTED（发运前不建单）');
+    const ship = await call('POST', '/inventory/transaction', {
+      card_id: cardId,
+      part_id: outsourcePartId,
+      action: 'OUTSOURCE_SHIP',
+      note: '验证发运',
+    });
+    assert.equal(ship.status, 200, `OUTSOURCE_SHIP 失败: ${ship.json?.message}`);
+    if (txId(ship)) createdTx.push(txId(ship) as string);
+    let order = (await overviewOrders()).find((o) => o.part_code === codes.outsource);
+    assert.ok(order, '发运后未找到委外单');
+    if (order.id && !createdOrders.includes(order.id)) createdOrders.push(order.id);
+    assert.equal(order.status, 'IN_PROGRESS');
+
+    const returned = await call('POST', '/inventory/transaction', {
+      card_id: cardId,
+      part_id: outsourcePartId,
+      action: 'OUTSOURCE_RETURN',
+      note: '验证返回',
+    });
+    assert.equal(returned.status, 200, `OUTSOURCE_RETURN 失败: ${returned.json?.message}`);
+    if (txId(returned)) createdTx.push(txId(returned) as string);
+    order = (await overviewOrders()).find((o) => o.part_code === codes.outsource);
+    assert.equal(order?.status, 'RETURNED');
+
+    const noReinspection = await call('POST', '/inventory/transaction', {
+      card_id: cardId,
+      part_id: outsourcePartId,
+      action: 'OUTSOURCE_ACCEPT',
+    });
+    assert.equal(noReinspection.status, 409);
+    assert.equal(noReinspection.json?.error_code, 'INVENTORY_REINSPECTION_REQUIRED');
+
+    const failReinspection = await call('POST', '/inventory/reinspection', {
+      card_id: cardId,
+      part_id: outsourcePartId,
+      result: 'FAIL',
+      remark: '验证复检不合格',
+    });
+    assert.equal(failReinspection.status, 200, failReinspection.json?.message);
+    assert.equal((failReinspection.json?.data as { result?: string } | undefined)?.result, 'FAIL');
+    const acceptAfterFail = await call('POST', '/inventory/transaction', {
+      card_id: cardId,
+      part_id: outsourcePartId,
+      action: 'OUTSOURCE_ACCEPT',
+    });
+    assert.equal(acceptAfterFail.status, 409);
+    assert.equal(acceptAfterFail.json?.error_code, 'INVENTORY_REINSPECTION_FAILED');
+
+    const passReinspection = await call('POST', '/inventory/reinspection', {
+      card_id: cardId,
+      part_id: outsourcePartId,
+      result: 'PASS',
+      remark: '验证复检合格',
+    });
+    assert.equal(passReinspection.status, 200, passReinspection.json?.message);
+    assert.equal((passReinspection.json?.data as { result?: string } | undefined)?.result, 'PASS');
+    const overviewWithReinspection = await call('GET', `/inventory/overview?card_id=${cardId}`);
+    const records = (overviewWithReinspection.json?.data?.reinspection_records ?? []) as Array<{
+      work_card_part_id?: string;
+      result?: string;
+    }>;
+    assert.ok(
+      records.filter((r) => r.work_card_part_id === outsourcePartId).length >= 2,
+      'overview 应返回复检记录',
+    );
+
+    const accept = await call('POST', '/inventory/transaction', {
+      card_id: cardId,
+      part_id: outsourcePartId,
+      action: 'OUTSOURCE_ACCEPT',
+      note: '复检合格（自动验证）',
+    });
+    assert.equal(accept.status, 200, `OUTSOURCE_ACCEPT 失败: ${accept.json?.message}`);
+    if (txId(accept)) createdTx.push(txId(accept) as string);
+    order = (await overviewOrders()).find((o) => o.part_code === codes.outsource);
+    assert.equal(order?.status, 'ACCEPTED');
+    console.log('✓ C2：发运→IN_PROGRESS、返回→RETURNED、INVENTORY_REINSPECTION_REQUIRED/FAILED 拦截、复检 PASS 后接受→ACCEPTED');
 
     // ---- C9：大件取 IPS 物料 nodeType ----
     const allParts = await repo.workCardPartRepo.listAll();
@@ -304,6 +363,29 @@ async function main(): Promise<void> {
     assert.equal((await partOf(handoverPartId))?.logistics_status, 'TO_WAREHOUSE');
     console.log(`✓ 立库交接：AGV ${task.taskNo}，流水带交接单号`);
 
+    // ---- AGV：action / carrierInfo 落库（2026-12-17 模型补齐） ----
+    const agv = await call('POST', '/agv', {
+      action: 'in',
+      from_station: 'OP04',
+      to_station: 'WS-STORE-01',
+      card_id: cardId,
+      carrier_info: '自动验证载具',
+    });
+    assert.equal(agv.status, 200, agv.json?.message);
+    const agvTask = (agv.json?.data ?? {}) as {
+      id?: string;
+      action?: string;
+      carrierInfo?: string;
+      status?: string;
+    };
+    assert.equal(agvTask.action, 'in');
+    assert.equal(agvTask.carrierInfo, '自动验证载具');
+    assert.equal(agvTask.status, 'PENDING');
+    if (agvTask.id) createdTasks.push(agvTask.id);
+    const missingAction = await call('POST', '/agv', { from_station: 'OP04', card_id: cardId });
+    assert.equal(missingAction.status, 400);
+    console.log('✓ AGV：action=in、carrierInfo 持久化且返回，缺 action 400');
+
     console.log('\n全部通过。');
   } finally {
     for (const id of createdTx) {
@@ -322,11 +404,17 @@ async function main(): Promise<void> {
     for (const id of createdOrders) {
       await eadafClient.deleteOne(EADAF_ROUTES.outsourceOrder, id).catch(() => undefined);
     }
+    const reinspections = await repo.reinspectionRepo.listByCard(cardId).catch(() => ({ items: [] }));
+    for (const record of reinspections.items) {
+      if (record.id && record.work_card_part_id && partIds.includes(record.work_card_part_id)) {
+        await repo.reinspectionRepo.remove(record.id).catch(() => undefined);
+      }
+    }
     for (const id of createdScraps) {
       await repo.scrapRepo.remove(id).catch(() => undefined);
     }
     for (const id of createdTasks) {
-      await repo.agvTaskRepo.update(id, { status: 'cancelled' }).catch(() => undefined);
+      await repo.agvTaskRepo.remove(id).catch(() => undefined);
     }
     for (const id of partIds) {
       await eadafClient.deleteOne(EADAF_ROUTES.workCardPart, id).catch((e: Error) => {
@@ -335,7 +423,7 @@ async function main(): Promise<void> {
     }
     deleteSession(sessionId);
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    console.log('清理完成（会话/零件/流水/委外单/任务）。');
+    console.log('清理完成（会话/零件/流水/委外单/复检记录/任务）。');
   }
 }
 

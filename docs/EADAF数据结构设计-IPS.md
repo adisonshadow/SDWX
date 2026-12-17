@@ -3,6 +3,8 @@
 > **内容范围**：**只有第 1、2 节是现行约定**（IPS 域实体与调用约定）；第 3 节起是 2026-11-01 之前 `fmms` 域的旧草案，仅作对照，不要按它建模。
 >
 > **2026-11-21 补充**：IPS 域共 51 个实体（14 个子域），完整 routePath 清单见 [v0.6 附录 A](故检修理线系统技术方案v0.6-IPS实现版.md)；机器可读契约见 [apis.json](apis.json)（快照，以 EADAF 实际发布为准）。
+>
+> **2026-12-17 补充**：IPS 域共 56 个实体；新增复检记录实体 `IPS/inspection/ReinspectionRecord`，`IPS/service/AgvTask` 增 `action`（in/out）与 `carrierInfo`（载具/转运信息）；`apis.json`、`schemaMeta.ts`、`demo-fields.ts` 已同步。
 
 > **2026-11-01 起，工位执行不再使用 `fmms:*` 数据模型。** EADAF 上只保留 IPS 这一套实体和已发布 API。FMMS、IPS 仍是两个应用：排产用 IPS 应用，工位登录和采集回调用 FMMS 应用。FMMS 应用的数据范围已包含域 `IPS`，工位令牌可以直接调用 IPS 的 Find/Create/Update/Delete。
 >
@@ -32,6 +34,7 @@
 | WBS | `IPS/wbs/WbsNode` | 补了 `processName`、`processDescription`、`estimatedMinutes`、`workstationType`；五层 ROOT(0)→PHASE(1)→PACKAGE(2)→GROUP(3)→TASK(4)，TASK 必须挂 GROUP 且 `workCardTaskId/operationInstanceId` 回填；`isRoutine/isMaterialBundle` 与工卡/工序一致；历史平铺可用 `pnpm run wbs:backfill --apply` 补齐 |
 | 检验项 | `IPS/inspection/InspectionItem` | 补了 `itemCode`、`partCode`、`wbsNodeId`、`measureToolCode`、`requirePhoto`、`inspectionMethod`、`qualityCriteria` |
 | 检验记录 | `IPS/inspection/InspectionRecord` | 补了 `photoObjectId`、`workCardId` |
+| 复检记录 | `IPS/inspection/ReinspectionRecord` | 2026-12-17 新增：`workCardId`、`workCardPartId`、`outsourceOrderId`、`orderNo`、`partCode`、`partName`、`quantity`、`result`（复用 `IPS:production:InspectionResult`，业务只登记 PASS/FAIL）、`inspector`、`inspectedAt`；由 OPWeb 收发站“登记复检”写入，复检合格接收要求当前委外单最新一条为 PASS |
 | 测量设备 | `IPS/master/MeasurementEquipment` | 连接参数在 `connectionParams`（JSON 文本） |
 | 维修资源 / 修理方法 | `IPS/master/RepairResource` | 资源类型枚举 `IPS:master:ResourceType`：`REPAIR_METHOD`（修理方法）、`EQUIPMENT`（设备）、`TOOLING`（工装工具）、`GAUGE`（量具）、`CONSUMABLE`（辅料耗材）。OPWeb 修理执行弹窗「修理方法」取 `REPAIR_METHOD`，「修理设备/工装」取 `EQUIPMENT`/`TOOLING`；在 IPS「基础配置 → 维修资源」维护；初始化用 `IPS/backend/src/scripts/setup-repair-options.ts` |
 | 修理记录 | `IPS/production/RepairRecord` | `repairMethod` / `equipmentTooling` 为字符串字段（64 / 256）；OPWeb 多选多个值用「、」连接保存，超长由前端拦截。字段 `recordNo`/`workCardId`/`partCode` 等见实体定义 |
@@ -41,7 +44,7 @@
 | 线边库 / 物料 / 流水 | `IPS/logistics/LineStock`、`LineStockItem`、`InventoryTransaction` | 2026-11-22 已扩展件级/单据字段：`LineStockItem` 增条码/来源工卡/来源零件/状态/单位/货位；`InventoryTransaction` 增工卡/零件/单据/动作/目标库；`WorkCardPart` 增收发状态；`Material` 增 `binCode`（默认货位，C9）。字段清单与迁移脚本见 `docs/部署与联调手册.md` §10.1 |
 | 形迹盘 | `IPS/logistics/TrayTemplate`、`TraySlot` | 槽位状态字段是 `slotStatus` |
 | 现场呼叫 | `IPS/service/NotificationLog` | 补了 `workstationId` |
-| AGV | `IPS/service/AgvTask` | |
+| AGV | `IPS/service/AgvTask` | 2026-12-17 增 `action`（`in`=进站 / `out`=出站）、`carrierInfo`（载具/转运信息）；通用 AGV 弹窗与立库交接（`out`）都会落库这两个字段 |
 | 采集管道 | `IPS/digital_measure` | `POST /api/v1/ingest/IPS/digital_measure`，写入 IPS 检验记录 |
 
 工步已改读 IPS `StepInstance`、修理记录改读 IPS `RepairRecord`（`fmms` 历史数据保留不删）；`InspectionItem.name` 为 EADAF 必填字段（克隆/升版工序复制检验项时需带 `name`）。

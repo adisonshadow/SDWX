@@ -2,7 +2,7 @@
  * AgvModal — AGV 物流弹窗（进站/出站大按钮）
  */
 import { useEffect, useState } from 'react';
-import { Modal, App, Select, Spin } from 'antd';
+import { Modal, App, Input, Select, Spin } from 'antd';
 import { LoginOutlined, LogoutOutlined } from '@ant-design/icons';
 import { fetchWorkstations, requestAgv } from '../api/opApi';
 import type { Workstation } from '@fmms/shared';
@@ -20,6 +20,7 @@ export default function AgvModal({
 }) {
   const { message } = App.useApp();
   const [toStation, setToStation] = useState('');
+  const [carrierInfo, setCarrierInfo] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [stations, setStations] = useState<Workstation[]>([]);
   const [stationsLoading, setStationsLoading] = useState(false);
@@ -75,9 +76,11 @@ export default function AgvModal({
         from_station: fromStation,
         to_station: toStation.trim() || undefined,
         card_id: cardId,
+        carrier_info: carrierInfo.trim() || undefined,
       });
       message.success(action === 'in' ? 'AGV 进站请求已发送' : 'AGV 出站请求已发送');
       setToStation('');
+      setCarrierInfo('');
       onClose();
     } catch (e) {
       message.error(`AGV 请求失败: ${(e as Error).message}`);
@@ -102,6 +105,13 @@ export default function AgvModal({
           optionFilterProp="label"
           allowClear
           notFoundContent={stationsLoading ? <Spin size="small" /> : '暂无已配置工位'}
+        />
+        <Input
+          style={{ marginTop: 10 }}
+          value={carrierInfo}
+          onChange={(e) => setCarrierInfo(e.target.value)}
+          placeholder="载具/转运备注（可选，最多 255 字）"
+          maxLength={255}
         />
       </div>
       <div style={{ display: 'flex', gap: 20, justifyContent: 'center', padding: '12px 0' }}>

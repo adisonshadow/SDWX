@@ -8,7 +8,7 @@
  *   /OPWeb/cards/:cardId       工卡详情（可直接用 URL 打开）
  *   /OPWeb/device-register     测量设备管理
  */
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Spin } from 'antd';
 import { useOpContext } from './OPContext';
@@ -25,7 +25,14 @@ function isWorkstationType(value: string | null): value is WorkstationType {
 
 export function MainScreen() {
   const ctx = useOpContext();
-  const { setRequestRegister } = ctx;
+  const {
+    setRequestRegister,
+    setSelectedCardId,
+    setWorkstationType,
+    broadcastDeselectCard,
+    broadcastSelectCard,
+    broadcastSwitchStation,
+  } = ctx;
   const { config, updateConfig, loading } = useLocalConfig();
   const location = useLocation();
   const navigate = useNavigate();
@@ -65,38 +72,38 @@ export function MainScreen() {
     }
   }, [cardId, ctx.selectedCardId, ctx.setSelectedCardId, ctx.broadcastDeselectCard]);
 
-  const handleStationSelected = (code: string, type: WorkstationType, name: string) => {
+  const handleStationSelected = useCallback((code: string, type: WorkstationType, name: string) => {
     void updateConfig({
       selected_station_code: code,
       selected_station_type: type,
       selected_station_name: name,
     });
-    ctx.setWorkstationType(type);
-    ctx.broadcastSwitchStation(type);
+    setWorkstationType(type);
+    broadcastSwitchStation(type);
     navigate('/OPWeb/cards', { replace: true });
-  };
+  }, [updateConfig, setWorkstationType, broadcastSwitchStation, navigate]);
 
-  const handleTypeChange = (type?: WorkstationType) => {
+  const handleTypeChange = useCallback((type?: WorkstationType) => {
     navigate(type ? `/OPWeb/station?type=${encodeURIComponent(type)}` : '/OPWeb/station', {
       replace: true,
     });
-  };
+  }, [navigate]);
 
-  const handleCardSelect = (id: string) => {
-    ctx.setSelectedCardId(id);
-    if (selectedType) ctx.broadcastSelectCard(id, selectedType);
+  const handleCardSelect = useCallback((id: string) => {
+    setSelectedCardId(id);
+    if (selectedType) broadcastSelectCard(id, selectedType);
     navigate(`/OPWeb/cards/${encodeURIComponent(id)}`);
-  };
+  }, [setSelectedCardId, broadcastSelectCard, selectedType, navigate]);
 
-  const handleCardBack = () => {
-    ctx.setSelectedCardId(undefined);
-    ctx.broadcastDeselectCard();
+  const handleCardBack = useCallback(() => {
+    setSelectedCardId(undefined);
+    broadcastDeselectCard();
     navigate(cardsEntry, { replace: true });
-  };
+  }, [setSelectedCardId, broadcastDeselectCard, cardsEntry, navigate]);
 
-  const handleRegisterBack = () => {
+  const handleRegisterBack = useCallback(() => {
     navigate(cardsEntry, { replace: true });
-  };
+  }, [cardsEntry, navigate]);
 
   // 等本地工位配置读完再决定入口，避免先跳到工位选择又被配置覆盖
   if (loading) {

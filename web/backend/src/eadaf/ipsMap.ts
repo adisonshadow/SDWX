@@ -13,6 +13,7 @@ import type {
   LineStockItem,
   WbsNode,
   OutsourceOrder,
+  OutsourceReinspectionRecord,
   ScrapRecord,
   InventoryTransaction,
   NotificationLog,
@@ -620,6 +621,7 @@ export function mapOutsource(row: Row): OutsourceOrder {
   return {
     id: text(row.id),
     order_no: text(row.orderNo) ?? '',
+    biz_no: text(row.bizNo),
     workCardId: text(row.workCardId),
     operator_name: text(row.operatorName),
     outsource_company: text(row.name),
@@ -641,6 +643,7 @@ export function mapOutsource(row: Row): OutsourceOrder {
 export function toOutsource(body: Partial<OutsourceOrder>, creating: boolean): Row {
   const row: Row = {
     orderNo: body.order_no,
+    bizNo: body.biz_no,
     workCardId: body.workCardId,
     name: body.outsource_company,
     outsourceParty: body.outsource_party,
@@ -660,6 +663,46 @@ export function toOutsource(body: Partial<OutsourceOrder>, creating: boolean): R
     if (!row.status) row.status = 'ISSUED';
   }
   return compact(row);
+}
+
+export function mapReinspection(row: Row): OutsourceReinspectionRecord {
+  const rawResult = text(row.result);
+  return {
+    id: text(row.id),
+    biz_no: text(row.bizNo),
+    name: text(row.name),
+    work_card_id: text(row.workCardId),
+    work_card_part_id: text(row.workCardPartId),
+    outsource_order_id: text(row.outsourceOrderId),
+    order_no: text(row.orderNo),
+    part_code: text(row.partCode) ?? '',
+    part_name: text(row.partName),
+    quantity: num(row.quantity),
+    result: rawResult === 'PASS' || rawResult === 'FAIL' ? rawResult : 'PENDING',
+    inspector: text(row.inspector),
+    inspected_at: text(row.inspectedAt),
+    remark: text(row.remark),
+    created_at: text(row.created_at) ?? text(row.createdAt),
+    updated_at: text(row.updated_at) ?? text(row.updatedAt),
+  };
+}
+
+export function toReinspection(body: Partial<OutsourceReinspectionRecord>): Row {
+  return compact({
+    bizNo: body.biz_no,
+    name: body.name,
+    workCardId: body.work_card_id,
+    workCardPartId: body.work_card_part_id,
+    outsourceOrderId: body.outsource_order_id,
+    orderNo: body.order_no,
+    partCode: body.part_code,
+    partName: body.part_name,
+    quantity: body.quantity,
+    result: body.result,
+    inspector: body.inspector,
+    inspectedAt: body.inspected_at,
+    remark: body.remark,
+  });
 }
 
 export function mapScrap(row: Row): ScrapRecord {
@@ -859,23 +902,27 @@ export function toSlot(body: Partial<TraySlot>): Row {
 }
 
 export function mapAgv(row: Row): AgvTask {
+  const rawAction = text(row.action);
   return {
     id: text(row.id),
     taskNo: text(row.taskNo) ?? '',
+    action: rawAction === 'in' || rawAction === 'out' ? rawAction : undefined,
     fromStation: text(row.fromStation) ?? '',
     toStation: text(row.toStation) ?? '',
     workCardId: text(row.workCardId),
+    carrierInfo: text(row.carrierInfo),
     status: text(row.status) ?? '',
     remark: text(row.remark),
   };
 }
 
 export function toAgv(body: Partial<AgvTask>): Row {
-  // EADAF 的 AgvTask 只有 taskNo/fromStation/toStation/status/workCardId；remark 未建模，不能下发
   return compact({
     taskNo: body.taskNo,
+    action: body.action,
     fromStation: body.fromStation,
     toStation: body.toStation,
+    carrierInfo: body.carrierInfo,
     status: body.status,
     workCardId: body.workCardId,
   });

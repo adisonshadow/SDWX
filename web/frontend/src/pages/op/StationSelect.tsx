@@ -1,7 +1,7 @@
 /**
  * StationSelect — 工位选择（两步：类型 → 具体工位）
  */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Spin, Empty } from 'antd';
 import { useOPHeader } from '../../layout/OPHeaderContext';
 import { fetchWorkstations } from '../../api/opApi';
@@ -28,6 +28,11 @@ export default function StationSelect({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const autoSelectedRef = useRef<string | null>(null);
+  const handleBack = useCallback(() => {
+    setSelectedType(null);
+    autoSelectedRef.current = null;
+    onTypeChange?.(undefined);
+  }, [onTypeChange]);
 
   useEffect(() => {
     setSelectedType(initialType ?? null);
@@ -62,13 +67,7 @@ export default function StationSelect({
 
   useOPHeader({
     title: selectedType ? WORKSTATION_TYPE_LABELS[selectedType] : '选择工位类型',
-    onBack: selectedType
-      ? () => {
-          setSelectedType(null);
-          autoSelectedRef.current = null;
-          onTypeChange?.(undefined);
-        }
-      : undefined,
+    onBack: selectedType ? handleBack : undefined,
   });
 
   if (!selectedType) {

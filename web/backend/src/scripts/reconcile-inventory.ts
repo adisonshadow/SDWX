@@ -4,6 +4,7 @@
  * 默认只打印差异；`--fix` 会按「结存为实盘」补记盘盈/盘亏流水（reason=ADJUST_IN/ADJUST_OUT，
  * sourceDocType=COUNT），使「结存 = Σ流水」成立，便于核对与追溯。
  * 注意：对账粒度是（库区 × 零件编码）；同一零件多批次时按合计比较，批次级差异需人工核对。
+ * 流水必须取全量（不能只取最近 N 条），否则历史流水超出窗口后会误报差异并写错调整账。
  *
  * 用法（web/backend）：
  *   pnpm exec tsx src/scripts/reconcile-inventory.ts          # 只报告
@@ -48,7 +49,7 @@ async function buildReport(): Promise<{ rows: Row[]; stocks: LineStock[]; items:
   const [stocks, items, txs] = await Promise.all([
     repo.lineStockRepo.list(),
     repo.lineStockItemRepo.listAll(),
-    repo.inventoryTxRepo.listRecent(500),
+    repo.inventoryTxRepo.listAll(),
   ]);
   const net = txNetByKey(txs);
   const keys = new Set<string>();

@@ -375,6 +375,10 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
     onSubmit: handleSubmitAndFinish,
     prependButtons,
   });
+  const headerRightButtons = useMemo(
+    () => (view === 'disposal' ? rightButtons.filter((b) => b.key === 'agv') : rightButtons),
+    [view, rightButtons],
+  );
 
   /** 当前工步：主屏选中的工步优先；副屏单独打开时回退到上次记录/第一个有检测项的工步 */
   const storedStepId = useMemo(() => {
@@ -431,9 +435,7 @@ export default function InspectionBoard({ cardId }: { cardId: string }) {
     isPutTitleLeft: true,
     title: view === 'disposal' ? '故检处置' : '故检检测',
     onBack: view === 'disposal' ? goInspect : undefined,
-    rightButtons: view === 'disposal'
-      ? rightButtons.filter((b) => b.key === 'agv')
-      : rightButtons,
+    rightButtons: headerRightButtons,
   });
 
   if (loading) {

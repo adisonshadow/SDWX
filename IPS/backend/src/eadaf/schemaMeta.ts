@@ -221,6 +221,33 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "isManual": "boolean"
     }
   },
+  "IPS/inspection/ReinspectionRecord": {
+    "required": [
+      "result"
+    ],
+    "enums": {
+      "result": [
+        "FAIL",
+        "PASS",
+        "PENDING"
+      ]
+    },
+    "types": {
+      "bizNo": "string",
+      "name": "string",
+      "remark": "string",
+      "workCardId": "string",
+      "workCardPartId": "string",
+      "outsourceOrderId": "string",
+      "orderNo": "string",
+      "partCode": "string",
+      "partName": "string",
+      "quantity": "number",
+      "result": "string",
+      "inspector": "string",
+      "inspectedAt": "string"
+    }
+  },
   "IPS/logistics/InventoryTransaction": {
     "required": [
       "transactionNo",
@@ -1352,7 +1379,9 @@ export const ENTITY_SCHEMA_META: Record<string, EntitySchemaMeta> = {
       "status": "string",
       "fromStation": "string",
       "toStation": "string",
-      "workCardId": "string"
+      "workCardId": "string",
+      "action": "string",
+      "carrierInfo": "string"
     }
   },
   "IPS/service/CallType": {

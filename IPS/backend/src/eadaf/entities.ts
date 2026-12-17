@@ -73,6 +73,12 @@ export const ENTITY_REGISTRY: Record<string, EntityMeta> = {
     entity: 'InspectionRecord',
     codeField: 'bizNo',
   },
+  'inspection/ReinspectionRecord': {
+    routePath: EADAF_ROUTES.reinspectionRecord,
+    module: 'inspection',
+    entity: 'ReinspectionRecord',
+    codeField: 'bizNo',
+  },
   // craft（字段 snake_case）
   'craft/ProcessTemplate': {
     routePath: EADAF_ROUTES.processTemplate,

@@ -16,8 +16,7 @@ import {
 import OPHeader, { type OPHeaderButton } from '../components/OPHeader';
 import CallStatusButton from '../components/CallStatusButton';
 import OPMoreModal from '../components/OPMoreModal';
-import { useLocalConfig } from '../hooks/useLocalConfig';
-import type { OpFontScale } from '@fmms/shared';
+import { useLocalConfig, useLocalHabits } from '../hooks/useLocalConfig';
 
 export interface OPHeaderConfig {
   title: string;
@@ -48,16 +47,11 @@ export function useHeaderSuppressed() {
   return useContext(HeaderSuppressedCtx);
 }
 
-export function OPHeaderProvider({
-  children,
-  fontScale,
-}: {
-  children: ReactNode;
-  fontScale?: OpFontScale;
-}) {
+export function OPHeaderProvider({ children }: { children: ReactNode }) {
   const [config, setConfigState] = useState<OPHeaderConfig | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const { config: localConfig } = useLocalConfig();
+  const { getFontScale } = useLocalHabits();
 
   const setHeader = useCallback((next: OPHeaderConfig | null) => {
     setConfigState(next);
@@ -69,7 +63,7 @@ export function OPHeaderProvider({
     <Ctx.Provider value={value}>
       <div
         className="op-app"
-        data-font-scale={fontScale ?? 'medium'}
+        data-font-scale={getFontScale()}
         style={{ height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
       >
         {config && (
@@ -110,6 +104,12 @@ export function useOPHeader(config: OPHeaderConfig) {
   useEffect(() => {
     if (suppressed) return;
     ctx.setHeader({ title, onBack, rightButtons, rightSlot, onRefresh, isPutTitleLeft });
-    return () => ctx.setHeader(null);
   }, [ctx, suppressed, title, onBack, rightButtons, rightSlot, onRefresh, isPutTitleLeft]);
+
+  // 只在页面卸载或进入“跳过 header 注册”状态时清空，
+  // 避免配置依赖变化时先置空再设回，导致整个顶栏反复卸载/挂载。
+  useEffect(() => {
+    if (suppressed) return;
+    return () => ctx.setHeader(null);
+  }, [ctx, suppressed]);
 }

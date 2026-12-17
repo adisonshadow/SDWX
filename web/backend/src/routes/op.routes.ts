@@ -823,6 +823,7 @@ opRouter.post('/inventory/transaction', async (req, res) => {
       target_stock_type?: string;
       part_code?: string;
       part_name?: string;
+      stock_item_id?: string;
       note?: string;
       force?: boolean;
       source_doc_type?: string;
@@ -831,6 +832,14 @@ opRouter.post('/inventory/transaction', async (req, res) => {
     const action = String(body.action ?? '');
     if (!(action in inventoryService.RX_ACTIONS)) {
       return res.status(400).json({ code: 400, message: `不支持的动作: ${action || '(空)'}`, data: null });
+    }
+    if (action === 'WAREHOUSE_IN') {
+      return res.status(400).json({
+        code: 400,
+        error_code: 'INVENTORY_USE_HANDOVER',
+        message: '立库交接请通过「立库交接」登记（会生成 AGV 任务和交接单号）',
+        data: null,
+      });
     }
     if (!body.card_id) return res.status(400).json({ code: 400, message: '缺少 card_id', data: null });
     const result = await inventoryService.recordMovement(
@@ -843,6 +852,7 @@ opRouter.post('/inventory/transaction', async (req, res) => {
         targetStockType: body.target_stock_type as inventoryService.StockType | undefined,
         partCode: body.part_code,
         partName: body.part_name,
+        stockItemId: body.stock_item_id,
         note: body.note,
         force: body.force,
         sourceDocType: body.source_doc_type,
@@ -860,6 +870,34 @@ opRouter.post('/inventory/transaction', async (req, res) => {
         stock_items: result.stock_items,
       },
     });
+  } catch (e) {
+    handleError(res, e);
+  }
+});
+
+/** 委外复检记录：零件“已返回待复检”时登记 PASS/FAIL；复检合格接收会校验最新一条为 PASS */
+opRouter.post('/inventory/reinspection', async (req, res) => {
+  try {
+    const body = req.body as {
+      card_id?: string;
+      part_id?: string;
+      result?: string;
+      inspector?: string;
+      remark?: string;
+    };
+    if (!body.card_id) return res.status(400).json({ code: 400, message: '缺少 card_id', data: null });
+    if (!body.part_id) return res.status(400).json({ code: 400, message: '缺少 part_id', data: null });
+    const record = await inventoryService.recordOutsourceReinspection(
+      {
+        cardId: body.card_id,
+        partId: body.part_id,
+        result: body.result ?? '',
+        inspector: body.inspector,
+        remark: body.remark,
+      },
+      await actorOf(req),
+    );
+    res.json({ code: 200, message: 'success', data: record });
   } catch (e) {
     handleError(res, e);
   }
@@ -1042,8 +1080,8 @@ opRouter.get('/storage/:objectId/preview', async (req, res) => {
 // AGV 转运（写入 EADAF AgvTask；带工卡关联，便于按工卡追溯）
 opRouter.post('/agv', async (req, res) => {
   try {
-    const { from_station, to_station, card_id, work_card_id, carrier_info } = req.body as {
-      action?: 'in' | 'out';
+    const { action: rawAction, from_station, to_station, card_id, work_card_id, carrier_info } = req.body as {
+      action?: string;
       from_station?: string;
       to_station?: string;
       card_id?: string;
@@ -1051,15 +1089,25 @@ opRouter.post('/agv', async (req, res) => {
       carrier_info?: string;
     };
     if (!from_station) return res.status(400).json({ code: 400, message: '缺少起始工位 from_station', data: null });
+    const action = String(rawAction ?? '').trim();
+    if (action !== 'in' && action !== 'out') {
+      return res.status(400).json({ code: 400, message: 'AGV 请求必须指定 action（in 或 out）', data: null });
+    }
+    const carrierInfo = typeof carrier_info === 'string' ? carrier_info.trim() : '';
+    if (carrierInfo.length > 255) {
+      return res.status(400).json({ code: 400, message: 'carrier_info 长度不能超过 255', data: null });
+    }
     const task = await repo.agvTaskRepo.create({
       taskNo: `AGV-${Date.now()}`,
+      action,
       fromStation: from_station,
       toStation: to_station ?? from_station,
       workCardId: work_card_id ?? card_id,
-      status: 'pending',
+      carrierInfo: carrierInfo || undefined,
+      status: 'PENDING',
     });
     opHub.broadcast({ type: WS_EVENTS.AGV_STATUS, payload: task });
-    res.json({ code: 200, message: 'success', data: { ...task, carrier_info } });
+    res.json({ code: 200, message: 'success', data: task });
   } catch (e) {
     handleError(res, e);
   }

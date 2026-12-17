@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Fullscreen Web</string>
+    <string name="logo_letter">F</string>
+
+    <string name="start_subtitle">输入网址并打开网页</string>
+    <string name="url_hint">例如 https://example.com</string>
+    <string name="open">打开</string>
+    <string name="start_hint">未填写协议时自动补全 https://\nlocalhost、127.0.0.1 自动使用 http://</string>
+
+    <string name="back">后退</string>
+    <string name="forward">前进</string>
+    <string name="reload">刷新</string>
+    <string name="fullscreen">全屏</string>
+    <string name="fullscreen_exit">退出全屏</string>
+    <string name="autostart">开机自启</string>
+    <string name="url_empty">输入网址开始浏览</string>
+
+    <string name="address_title">更改地址</string>
+    <string name="address_go">前往</string>
+    <string name="address_cancel">取消</string>
+    <string name="address_hint">支持 http / https；输入 example.com 会自动补全 https://</string>
+
+    <string name="fullscreen_badge">返回</string>
+
+    <string name="autostart_on">开机自启动已开启，点击关闭</string>
+    <string name="autostart_off">开机自启动已关闭，点击开启</string>
+    <string name="autostart_enabled_toast">已开启开机自启动</string>
+    <string name="autostart_disabled_toast">已关闭开机自启动</string>
+
+    <string name="autostart_dialog_title">允许开机后直接打开网页</string>
+    <string name="autostart_dialog_message">Android 10 及以上限制了后台启动界面。允许本应用“显示在其他应用上层”后，开机时才能自动打开上次的网址。\n\n不授权时，开机后会改为发送通知，需要手动点击通知打开。</string>
+    <string name="autostart_dialog_settings">去授权</string>
+    <string name="autostart_dialog_later">暂不授权</string>
+
+    <string name="external_open_failed">无法打开链接：%1$s</string>
+    <string name="download_started">开始下载：%1$s</string>
+    <string name="download_failed">下载失败：%1$s</string>
+
+    <string name="boot_channel_name">开机自启动</string>
+    <string name="boot_channel_description">开机后提示打开 Fullscreen Web</string>
+    <string name="boot_notification_text">点击打开上次访问的网页</string>
+</resources>

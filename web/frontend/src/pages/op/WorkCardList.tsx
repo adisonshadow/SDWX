@@ -208,7 +208,7 @@ function WorkCardCard({ card, onClick }: { card: WorkCard; onClick: () => void }
   return (
     <BorderBeam
       // 卡片自带 overflow: hidden，流光层不再外扩，贴住卡片边框内侧
-      outset={0}
+      outset={2}
       lineWidth={4}
       size={120}
       duration={5}

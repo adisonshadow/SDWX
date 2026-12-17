@@ -14,7 +14,6 @@ import { OPProvider, useOpContext } from './OPContext';
 import { OPHeaderProvider } from './OPHeaderContext';
 import { MainScreen } from './MainScreen';
 import { SecondaryScreen } from './SecondaryScreen';
-import { useOpFontScale } from '../hooks/useOpFontScale';
 import { LocalConfigProvider, useLocalConfig } from '../hooks/useLocalConfig';
 import { isSecondaryScreen } from './opScreenMode';
 import type { WorkstationType } from '@fmms/shared';
@@ -43,7 +42,6 @@ function OPShellInner() {
     setSecondaryOnline,
   } = useOpContext();
   const { updateConfig } = useLocalConfig();
-  const fontScale = useOpFontScale();
 
   const isMain = !isSecondaryScreen(location.pathname, location.search);
 
@@ -148,5 +146,5 @@ function OPShellInner() {
     [isMain],
   );
 
-  return <OPHeaderProvider fontScale={fontScale}>{content}</OPHeaderProvider>;
+  return <OPHeaderProvider>{content}</OPHeaderProvider>;
 }

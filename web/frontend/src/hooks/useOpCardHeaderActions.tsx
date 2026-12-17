@@ -3,7 +3,7 @@
  *
  * 副屏开启后由副屏看板挂载；主屏详情在 secondaryOnline 时不再展示这两项。
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { App } from 'antd';
 import { CarOutlined, CheckCircleOutlined } from '@ant-design/icons';
 import AgvModal from '../components/AgvModal';
@@ -44,10 +44,16 @@ export function useOpCardHeaderActions(
     reloadCard();
   }, [reloadCard]);
 
-  const onSubmit = options?.onSubmit;
   const prependButtons = options?.prependButtons;
+  // 调用方常传内联 onSubmit；用 ref 取最新值，避免因为函数引用变化让
+  // rightButtons / header 反复重新注册。
+  const optionsRef = useRef(options);
+  useEffect(() => {
+    optionsRef.current = options;
+  });
 
   const handleSubmit = useCallback(async () => {
+    const onSubmit = optionsRef.current?.onSubmit;
     if (onSubmit) {
       await onSubmit();
       return;
@@ -59,7 +65,7 @@ export function useOpCardHeaderActions(
     } catch (e) {
       message.error((e as Error).message);
     }
-  }, [cardId, message, onSubmit, reloadCard]);
+  }, [cardId, message, reloadCard]);
 
   const rightButtons = useMemo(() => {
     const buttons: OPHeaderButton[] = [

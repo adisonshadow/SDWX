@@ -147,6 +147,7 @@ export const EADAF_ROUTES = {
   wbsNode: `${EADAF_SCOPES.wbs}/WbsNode`,
   inspectionItem: `${EADAF_SCOPES.inspection}/InspectionItem`,
   inspectionRecord: `${EADAF_SCOPES.inspection}/InspectionRecord`,
+  reinspectionRecord: `${EADAF_SCOPES.inspection}/ReinspectionRecord`,
   measuringTool: `${EADAF_SCOPES.master}/MeasurementEquipment`,
   lineStock: `${EADAF_SCOPES.logistics}/LineStock`,
   lineStockItem: `${EADAF_SCOPES.logistics}/LineStockItem`,

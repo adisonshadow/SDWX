@@ -20,7 +20,7 @@
 | 文档 | 说明 |
 |------|------|
 | [EADAF数据结构设计-IPS.md](EADAF数据结构设计-IPS.md) | 现行 IPS 实体、调用约定与 routePath 对照（第 1、2 节）；`fmms` 旧草案已拆出归档 |
-| [apis.json](apis.json) | EADAF `IPS` 应用已发布 API 快照（2026-12-14，292 个 path / 220 个数据端点，OpenAPI 3.0.3，压缩存储）。契约有变时重新从 `/api/v1/applications-public/IPS/apis.json` 拉取 |
+| [apis.json](apis.json) | EADAF `IPS` 应用已发布 API 快照（2026-12-17，302 个 path / 224 个数据端点，OpenAPI 3.0.3，压缩存储）。契约有变时重新从 `/api/v1/applications-public/IPS/apis.json` 拉取 |
 | [工位客户端架构说明.md](工位客户端架构说明.md) | Electron 工位客户端：双屏、配置、采集转发、与 BFF/EADAF 的数据流 |
 | [部署与联调手册.md](部署与联调手册.md) | 本地启动顺序、端口、EADAF/SSO/measurement-exe 联调、demo 数据与验收清单 |
 | [IPS-PCS到完工全流程模拟测试报告.md](IPS-PCS到完工全流程模拟测试报告.md) | 2026-12-14 全流程模拟（PCS 同步工厂令号 → 投产 → 排产派工 → OPWeb 接受/检验/提交 → 完工）：脚本、结果、已修复缺陷与待办问题；**§8 修复后复测、§9 二次修复、§10 单台计划 WBS 修复、§11 组织/角色与后续项修复** |

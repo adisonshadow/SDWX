@@ -46,6 +46,8 @@
 
   /* ---- 触摸屏 token（比 demo 更大，防误触）---- */
   --op-touch-min: 56px; /* 最小触摸目标 */
+  --op-font-2xs: 12px;
+  --op-font-xs: 14px;
   --op-font-base: 20px; /* 基础字号 */
   --op-font-sm: 16px;
   --op-font-lg: 22px;
@@ -439,6 +441,8 @@
 
 /* ---- 字体档位 ---- */
 .op-app[data-font-scale='small'] {
+  --op-font-2xs: 10px;
+  --op-font-xs: 12px;
   --op-font-base: 16px;
   --op-font-sm: 14px;
   --op-font-lg: 18px;
@@ -447,11 +451,44 @@
 }
 
 .op-app[data-font-scale='large'] {
+  --op-font-2xs: 14px;
+  --op-font-xs: 16px;
   --op-font-base: 24px;
   --op-font-sm: 18px;
   --op-font-lg: 26px;
   --op-font-xl: 30px;
   --op-touch-min: 64px;
+}
+
+/* antd 的 Modal/Popover 等 portal 挂在 body 下，不在 .op-app 子树内；
+   让它们也继承当前字体档位，页面内容与弹窗字号保持一致。 */
+body:has(.op-app[data-font-scale='small']) {
+  --op-font-2xs: 10px;
+  --op-font-xs: 12px;
+  --op-font-base: 16px;
+  --op-font-sm: 14px;
+  --op-font-lg: 18px;
+  --op-font-xl: 22px;
+  --op-touch-min: 48px;
+}
+
+body:has(.op-app[data-font-scale='large']) {
+  --op-font-2xs: 14px;
+  --op-font-xs: 16px;
+  --op-font-base: 24px;
+  --op-font-sm: 18px;
+  --op-font-lg: 26px;
+  --op-font-xl: 30px;
+  --op-touch-min: 64px;
+}
+
+/* antd CSS-in-JS 变量模式：让用全局 fontSize token 的组件跟随字体档位。
+   !important 用于覆盖 antd 在组件根节点上生成的字号变量。 */
+body:has(.op-app[data-font-scale]) [class*='css-var-'] {
+  --ant-font-size: var(--op-font-base) !important;
+  --ant-font-size-sm: var(--op-font-sm) !important;
+  --ant-font-size-lg: var(--op-font-lg) !important;
+  --ant-font-size-xl: var(--op-font-xl) !important;
 }
 
 /* ---- 更多菜单 Modal ---- */
@@ -541,6 +578,59 @@
   color: var(--op-text-secondary);
 }
 
+/* 字体档位：原生 radio，只用浏览器状态和 CSS 变量，不触发 React 状态更新 */
+.op-font-scale-group {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--op-border-subtle);
+  border-radius: var(--op-radius-md);
+}
+
+.op-font-scale-option {
+  position: relative;
+  flex: 1 1 0;
+  display: flex;
+  cursor: pointer;
+}
+
+.op-font-scale-option input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.op-font-scale-option span {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(var(--op-touch-min) - 8px);
+  padding: 0 12px;
+  color: var(--op-text-secondary);
+  font-size: var(--op-font-base);
+  border-radius: calc(var(--op-radius-md) - 2px);
+  user-select: none;
+}
+
+.op-font-scale-option input:checked + span {
+  color: #fff;
+  font-weight: 600;
+  background: var(--op-accent);
+}
+
+.op-font-scale-option input:focus-visible + span {
+  outline: 2px solid var(--op-accent-light);
+  outline-offset: 2px;
+}
+
 .op-more-settings-row {
   display: flex;
   align-items: center;
@@ -567,6 +657,56 @@
   padding: var(--op-gap-base);
 }
 
+/* ---- 收发作业看板页签（自定义，替代 antd Tabs 避免其 ink bar 测量循环） ---- */
+.op-board-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: var(--op-gap-base);
+  border-bottom: 1px solid var(--op-border-subtle);
+  overflow-x: auto;
+}
+
+.op-board-tab {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 12px 20px;
+  border: 0;
+  background: transparent;
+  color: var(--op-text-secondary);
+  font: inherit;
+  font-size: var(--op-font-base);
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.op-board-tab:hover {
+  color: var(--op-accent-light);
+}
+
+.op-board-tab.is-active {
+  color: var(--op-text-primary);
+  font-weight: 600;
+}
+
+.op-board-tab.is-active::after {
+  content: '';
+  position: absolute;
+  right: 20px;
+  bottom: -1px;
+  left: 20px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--op-accent-light);
+}
+
+.op-board-tab:focus-visible {
+  outline: 2px solid var(--op-accent-light);
+  outline-offset: -4px;
+  border-radius: 6px;
+}
+
 /* ---- 工卡卡片网格 ---- */
 .op-card-grid-3 {
   display: grid;
@@ -590,7 +730,7 @@
   overflow: hidden;
   padding: calc(var(--op-gap-base) + 2px) var(--op-gap-base) var(--op-gap-base);
   border-radius: var(--op-radius-lg);
-  border: 1px solid rgba(148, 163, 184, 0.14);
+  /* border: 1px solid rgba(148, 163, 184, 0.14); */
   border-top: 3px solid var(--card-accent);
   cursor: pointer;
   transition:
@@ -691,7 +831,7 @@
   align-items: center;
   gap: 7px;
   padding: 5px 12px;
-  font-size: 15px;
+  font-size: var(--op-font-xs);
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: 0.02em;
@@ -1078,7 +1218,7 @@
 }
 
 .op-float-call-label {
-  font-size: 12px;
+  font-size: var(--op-font-2xs);
   margin-top: 2px;
   color: var(--op-text-primary);
 }
@@ -1145,6 +1285,18 @@
   color: var(--op-text-primary) !important;
   min-height: var(--op-touch-min) !important;
   font-size: var(--op-font-base) !important;
+}
+
+/* allowClear/prefix/suffix 会在 .ant-input 外再套一层 affix-wrapper，
+   内层 input 不能再叠加触摸高度，否则搜索框会明显高于按钮/下拉框。 */
+.op-app .ant-input-affix-wrapper > .ant-input {
+  min-height: 0 !important;
+}
+
+/* 搜索按钮与搜索框、Select 保持同一高度，不继承 .ant-btn-lg 的 64px。 */
+.op-app .ant-input-search .ant-input-search-btn {
+  height: var(--op-touch-min);
+  min-height: var(--op-touch-min);
 }
 
 .op-app .ant-input:focus,
@@ -1221,6 +1373,19 @@
 
 .op-app .ant-typography {
   color: var(--op-text-primary) !important;
+}
+
+.op-app .ant-descriptions-title {
+  font-size: var(--op-font-lg) !important;
+}
+
+.op-app .ant-descriptions-item-label,
+.op-app .ant-descriptions-item-content {
+  font-size: var(--op-font-base) !important;
+}
+
+.op-app .ant-tag {
+  font-size: var(--op-font-sm) !important;
 }
 
 .op-app .ant-descriptions-item-label {

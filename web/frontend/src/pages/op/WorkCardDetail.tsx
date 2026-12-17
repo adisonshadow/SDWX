@@ -299,7 +299,7 @@ export default function WorkCardDetail({
                   column={3}
                   size="small"
                   title={
-                    <span style={{ fontSize: 14 }}>
+                    <span style={{ fontSize: 'var(--op-font-xs)' }}>
                       {stepPage + 1}.{' '}
                       {currentStep.process_step_name ?? currentStep.step_name ?? currentStep.step_code ?? '-'}
                     </span>

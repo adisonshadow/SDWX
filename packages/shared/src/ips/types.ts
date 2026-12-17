@@ -286,6 +286,20 @@ export interface InspectionRecord extends IpsBaseEntity {
   workCardId?: string | null;
 }
 
+/** ips:inspection:ReinspectionRecord 复检记录 */
+export interface ReinspectionRecord extends IpsBaseEntity {
+  workCardId?: string | null;
+  workCardPartId?: string | null;
+  outsourceOrderId?: string | null;
+  orderNo?: string | null;
+  partCode?: string | null;
+  partName?: string | null;
+  quantity?: number | null;
+  result: string; // InspectionResult（业务只登记 PASS/FAIL）
+  inspector?: string | null;
+  inspectedAt?: string | null;
+}
+
 /** ips:craft:ProcessTemplate 工艺路线模板（snake_case） */
 export interface ProcessTemplate extends IpsBaseEntity {
   template_code?: string;
@@ -821,8 +835,10 @@ export interface NotificationLog extends IpsBaseEntity {
 /** ips:service:AgvTask AGV 任务 */
 export interface AgvTask extends IpsBaseEntity {
   taskNo: string;
+  action?: 'in' | 'out' | string | null;
   fromStation: string;
   toStation: string;
   status: string;
   workCardId?: string | null;
+  carrierInfo?: string | null;
 }

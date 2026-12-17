@@ -13,10 +13,11 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
-import type { LocalConfig, UserHabits, WorkstationType } from '@fmms/shared';
+import type { LocalConfig, OpFontScale, UserHabits, WorkstationType } from '@fmms/shared';
 
 const LS_CONFIG_KEY = 'fmms_local_config';
 const LS_HABITS_KEY = 'fmms_user_habits';
@@ -63,19 +64,29 @@ const defaultConfig: LocalConfig = {
 
 interface LocalConfigContextValue {
   config: LocalConfig | null;
-  habits: UserHabits;
   loading: boolean;
   updateConfig: (patch: Partial<LocalConfig>) => Promise<void>;
-  updateHabits: (patch: Partial<UserHabits>) => Promise<void>;
   isElectron: boolean;
 }
 
+interface LocalHabitsContextValue {
+  habits: UserHabits;
+  updateHabits: (patch: Partial<UserHabits>) => Promise<void>;
+  /** 字体档位直接写本地存储并更新 DOM，不触发整页 React 重渲染。 */
+  setFontScale: (scale: OpFontScale) => void;
+  getFontScale: () => OpFontScale;
+}
+
 const LocalConfigContext = createContext<LocalConfigContextValue | null>(null);
+const LocalHabitsContext = createContext<LocalHabitsContextValue | null>(null);
 
 export function LocalConfigProvider({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<LocalConfig | null>(null);
   const [habits, setHabits] = useState<UserHabits>(defaultHabits);
   const [loading, setLoading] = useState(true);
+  // 更新函数需要稳定的引用；用 ref 保存最新值，避免把写盘/副作用放进 setState updater。
+  const configRef = useRef<LocalConfig | null>(null);
+  const habitsRef = useRef<UserHabits>(defaultHabits);
 
   useEffect(() => {
     let active = true;
@@ -84,6 +95,8 @@ export function LocalConfigProvider({ children }: { children: ReactNode }) {
         if (isElectronEnv()) {
           const { config: c, habits: h } = await window.electronAPI!.getLocal();
           if (active) {
+            configRef.current = c;
+            habitsRef.current = h;
             setConfig(c);
             setHabits(h);
           }
@@ -91,8 +104,12 @@ export function LocalConfigProvider({ children }: { children: ReactNode }) {
           const rawC = localStorage.getItem(LS_CONFIG_KEY);
           const rawH = localStorage.getItem(LS_HABITS_KEY);
           if (active) {
-            setConfig(rawC ? (JSON.parse(rawC) as LocalConfig) : null);
-            setHabits(rawH ? (JSON.parse(rawH) as UserHabits) : defaultHabits);
+            const nextConfig = rawC ? (JSON.parse(rawC) as LocalConfig) : null;
+            const nextHabits = rawH ? (JSON.parse(rawH) as UserHabits) : defaultHabits;
+            configRef.current = nextConfig;
+            habitsRef.current = nextHabits;
+            setConfig(nextConfig);
+            setHabits(nextHabits);
           }
         }
       } finally {
@@ -110,14 +127,18 @@ export function LocalConfigProvider({ children }: { children: ReactNode }) {
     const onStorage = (e: StorageEvent) => {
       if (e.key === LS_CONFIG_KEY && e.newValue) {
         try {
-          setConfig(JSON.parse(e.newValue) as LocalConfig);
+          const next = JSON.parse(e.newValue) as LocalConfig;
+          configRef.current = next;
+          setConfig(next);
         } catch {
           /* ignore */
         }
       }
       if (e.key === LS_HABITS_KEY && e.newValue) {
         try {
-          setHabits(JSON.parse(e.newValue) as UserHabits);
+          const next = JSON.parse(e.newValue) as UserHabits;
+          habitsRef.current = next;
+          setHabits(next);
         } catch {
           /* ignore */
         }
@@ -128,48 +149,114 @@ export function LocalConfigProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateConfig = useCallback(async (patch: Partial<LocalConfig>) => {
-    setConfig((prev) => {
-      const next = { ...(prev ?? defaultConfig), ...patch } as LocalConfig;
-      if (isElectronEnv()) {
-        window.electronAPI?.setLocal({ config: patch });
-      } else {
-        localStorage.setItem(LS_CONFIG_KEY, JSON.stringify(next));
+    const current = configRef.current ?? defaultConfig;
+    if (Object.keys(patch).every((key) => Object.is(current[key as keyof LocalConfig], patch[key as keyof LocalConfig]))) {
+      return;
+    }
+    const next = { ...current, ...patch } as LocalConfig;
+    configRef.current = next;
+    setConfig(next);
+    if (isElectronEnv()) {
+      try {
+        await window.electronAPI?.setLocal({ config: patch });
+      } catch (e) {
+        console.error('保存本地配置失败', e);
       }
-      return next;
-    });
+    } else {
+      try {
+        localStorage.setItem(LS_CONFIG_KEY, JSON.stringify(next));
+      } catch (e) {
+        console.error('保存本地配置失败', e);
+      }
+    }
   }, []);
 
   const updateHabits = useCallback(async (patch: Partial<UserHabits>) => {
-    setHabits((prev) => {
-      const next = { ...prev, ...patch };
-      if (isElectronEnv()) {
-        window.electronAPI?.setLocal({ habits: patch });
-      } else {
-        localStorage.setItem(LS_HABITS_KEY, JSON.stringify(next));
+    const current = habitsRef.current;
+    if (Object.keys(patch).every((key) => Object.is(current[key as keyof UserHabits], patch[key as keyof UserHabits]))) {
+      return;
+    }
+    const next = { ...current, ...patch } as UserHabits;
+    habitsRef.current = next;
+    setHabits(next);
+    if (isElectronEnv()) {
+      try {
+        await window.electronAPI?.setLocal({ habits: patch });
+      } catch (e) {
+        console.error('保存本地偏好失败', e);
       }
-      return next;
-    });
+    } else {
+      try {
+        localStorage.setItem(LS_HABITS_KEY, JSON.stringify(next));
+      } catch (e) {
+        console.error('保存本地偏好失败', e);
+      }
+    }
+  }, []);
+
+  const getFontScale = useCallback((): OpFontScale => habitsRef.current.font_scale ?? 'medium', []);
+
+  const setFontScale = useCallback((scale: OpFontScale) => {
+    // 字体档位变化只影响 CSS 变量，不需要让整个 OPWeb 选择树重渲染。
+    for (const app of document.querySelectorAll<HTMLElement>('.op-app')) {
+      app.dataset.fontScale = scale;
+    }
+    const current = habitsRef.current;
+    if (current.font_scale === scale) return;
+    const next = { ...current, font_scale: scale };
+    habitsRef.current = next;
+    if (isElectronEnv()) {
+      const request = window.electronAPI?.setLocal({ habits: { font_scale: scale } });
+      if (request) {
+        void request.catch((e) => console.error('保存字体偏好失败', e));
+      }
+    } else {
+      try {
+        localStorage.setItem(LS_HABITS_KEY, JSON.stringify(next));
+      } catch (e) {
+        console.error('保存字体偏好失败', e);
+      }
+    }
   }, []);
 
   const value = useMemo<LocalConfigContextValue>(
     () => ({
       config,
-      habits,
       loading,
       updateConfig,
-      updateHabits,
       isElectron: isElectronEnv(),
     }),
-    [config, habits, loading, updateConfig, updateHabits],
+    [config, loading, updateConfig],
   );
 
-  return createElement(LocalConfigContext.Provider, { value }, children);
+  const habitsValue = useMemo<LocalHabitsContextValue>(
+    () => ({ habits, updateHabits, setFontScale, getFontScale }),
+    [habits, updateHabits, setFontScale, getFontScale],
+  );
+
+  return createElement(
+    LocalConfigContext.Provider,
+    { value },
+    createElement(LocalHabitsContext.Provider, { value: habitsValue }, children),
+  );
 }
 
 export function useLocalConfig() {
   const ctx = useContext(LocalConfigContext);
   if (!ctx) {
     throw new Error('useLocalConfig 必须在 LocalConfigProvider 内使用');
+  }
+  return ctx;
+}
+
+/**
+ * 用户习惯单独一个 context：字体档位等习惯变化时，只通知真正依赖习惯的组件，
+ * 避免所有读取工位配置的页面跟着重渲染。
+ */
+export function useLocalHabits() {
+  const ctx = useContext(LocalHabitsContext);
+  if (!ctx) {
+    throw new Error('useLocalHabits 必须在 LocalConfigProvider 内使用');
   }
   return ctx;
 }
